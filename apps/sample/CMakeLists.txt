@@ -58,6 +58,7 @@ set(VCG_EXAMPLE_PROJECTS
 	trimesh_split_vertex
 	trimesh_texture
 	trimesh_texture_clean
+	trimesh_texture_resampling
 	trimesh_topology
 	trimesh_topological_cut
 	trimesh_voronoi
