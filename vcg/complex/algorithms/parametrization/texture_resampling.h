@@ -138,8 +138,10 @@ public:
     {
         const CoordType dp1 = f.cP(1) - f.cP(0), dp2 = f.cP(2) - f.cP(0);
         const Point2x duv1 = uv[1] - uv[0], duv2 = uv[2] - uv[0];
+        // Degenerate relative to the coordinates' own size, so that the small triangles of a
+        // dense mesh's atlas are not taken for degenerate ones.
         const ScalarType det = duv1[0] * duv2[1] - duv1[1] * duv2[0];
-        if (std::abs(det) < std::numeric_limits<ScalarType>::epsilon())
+        if (std::abs(det) <= std::numeric_limits<ScalarType>::epsilon() * duv1.Norm() * duv2.Norm())
             return false;
         tangent = (dp1 * duv2[1] - dp2 * duv1[1]) / det;
         bitangent = (dp2 * duv1[0] - dp1 * duv2[0]) / det;
