@@ -100,6 +100,18 @@ static void VertexClamp(MeshType &m,
     (*vi).Q()=std::min(qmax, std::max(qmin,(*vi).Q()));
 }
 
+/** Clamp the quality of each face of the mesh to a range of values: the per-face
+counterpart of VertexClamp.
+*/
+static void FaceClamp(MeshType &m,
+                      FaceQualityType qmin,
+                      FaceQualityType qmax)
+{
+  tri::RequirePerFaceQuality(m);
+  for(FaceIterator fi=m.face.begin();fi!=m.face.end();++fi) if(!(*fi).IsD())
+    (*fi).Q()=std::min(qmax, std::max(qmin,(*fi).Q()));
+}
+
 /** Normalize the vertex quality so that it fits in the specified range.
 */
 static void VertexNormalize(MeshType &m, VertexQualityType qmin=0.0, VertexQualityType qmax=1.0)
