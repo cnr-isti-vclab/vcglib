@@ -297,8 +297,23 @@ namespace vcg{
             return query.normal;
          }
 
+        public:
+         /* The default way the ambient occlusion functions turn rays into a value: each ray
+            that escapes adds its weight (the cosine to the normal, or 1 without normals) to
+            the element's quality. A caller that needs more passes its own callback, called
+            once per traced ray as onRay(element, directionIndex, weight, escaped), to weigh
+            each direction by the light coming from it, say; it is called concurrently for
+            different elements, never for the same one. */
+         struct CosineVisibility {
+            template<class Element>
+            void operator()(Element &element, int, float weight, bool escaped) const {
+               if (escaped)
+                  element.Q() += weight;
+            }
+         };
+
         private:
-         template<class ElementContainer, class BentNormalHandle, class Origin, class Normal>
+         template<class ElementContainer, class BentNormalHandle, class Origin, class Normal, class RayCallback>
          void computeAmbientOcclusionElements(
              ElementContainer &elements,
              BentNormalHandle bentNormal,
@@ -306,6 +321,7 @@ namespace vcg{
              Origin origin,
              Normal elementNormal,
              bool useNormals,
+             RayCallback &onRay,
              CallBackPos *cb){
             if (cb && !(*cb)(0, "Computing ambient occlusion"))
                 return;
@@ -336,7 +352,8 @@ namespace vcg{
 
                 Point3f bN(0,0,0);
                 int accRays=0;
-                for(const Point3f &dir : directions){
+                for(int k = 0; k < int(directions.size()); ++k){
+                    const Point3f &dir = directions[k];
                     // Surface AO integrates cosine-weighted visibility over the
                     // normal hemisphere. Without a normal, every direction has
                     // unit weight and the result is spherical accessibility.
@@ -357,11 +374,12 @@ namespace vcg{
 
                         rtcIntersect1(scene, &rayhit, &intersectArgs);
 
-                        if (rayhit.hit.geomID == RTC_INVALID_GEOMETRY_ID){
+                        const bool escaped = rayhit.hit.geomID == RTC_INVALID_GEOMETRY_ID;
+                        if (escaped){
                             bN+=dir;
                             accRays++;
-                            element.Q()+=scalarP;
                         }
+                        onRay(element, k, scalarP, escaped);
 
                     }
                 }
@@ -394,32 +412,36 @@ namespace vcg{
         }
 
         public:
+         template<class RayCallback = CosineVisibility>
          void computeAmbientOcclusion(
              MeshType &inputM,
              const std::vector<Point3f> &directions,
-             CallBackPos *cb = nullptr){
+             CallBackPos *cb = nullptr,
+             RayCallback onRay = RayCallback()){
             auto bentNormal = vcg::tri::Allocator<MeshType>:: template GetPerFaceAttribute<Point3f>(inputM, std::string("BentNormal"));
             computeAmbientOcclusionElements(
                 inputM.face, bentNormal, directions,
                 [](const typename MeshType::FaceType &f) { return vcg::Barycenter(f); },
                 [](const typename MeshType::FaceType &f) { return Point3f::Construct(f.N()); },
-                true, cb);
+                true, onRay, cb);
             release_global_resources();
         }
 
         /* Per-vertex counterpart for oriented point clouds. Rays originate at
            the target vertices but intersect the mesh used to build this adaptor. */
         public:
+         template<class RayCallback = CosineVisibility>
          void computeAmbientOcclusionPerVertex(
              MeshType &inputM,
              const std::vector<Point3f> &directions,
-             CallBackPos *cb = nullptr){
+             CallBackPos *cb = nullptr,
+             RayCallback onRay = RayCallback()){
             auto bentNormal = vcg::tri::Allocator<MeshType>:: template GetPerVertexAttribute<Point3f>(inputM, std::string("BentNormal"));
             computeAmbientOcclusionElements(
                 inputM.vert, bentNormal, directions,
                 [](const typename MeshType::VertexType &v) { return Point3f::Construct(v.P()); },
                 [](const typename MeshType::VertexType &v) { return Point3f::Construct(v.N()); },
-                true, cb);
+                true, onRay, cb);
             release_global_resources();
         }
 
@@ -427,33 +449,36 @@ namespace vcg{
            surface occluder to provide the orientation without allocating a
            temporary normal array on very large point clouds. */
         public:
-         template<class Normal>
+         template<class Normal, class RayCallback = CosineVisibility>
          void computeAmbientOcclusionPerVertex(
              MeshType &inputM,
              const std::vector<Point3f> &directions,
              Normal vertexNormal,
-             CallBackPos *cb = nullptr){
+             CallBackPos *cb = nullptr,
+             RayCallback onRay = RayCallback()){
             auto bentNormal = vcg::tri::Allocator<MeshType>:: template GetPerVertexAttribute<Point3f>(inputM, std::string("BentNormal"));
             computeAmbientOcclusionElements(
                 inputM.vert, bentNormal, directions,
                 [](const typename MeshType::VertexType &v) { return Point3f::Construct(v.P()); },
-                vertexNormal, true, cb);
+                vertexNormal, true, onRay, cb);
             release_global_resources();
         }
 
         /* Orientation-independent visibility for point clouds without usable
            normals. Unlike surface AO, all sampled directions have unit weight. */
         public:
+         template<class RayCallback = CosineVisibility>
          void computeSphericalOcclusionPerVertex(
              MeshType &inputM,
              const std::vector<Point3f> &directions,
-             CallBackPos *cb = nullptr){
+             CallBackPos *cb = nullptr,
+             RayCallback onRay = RayCallback()){
             auto bentNormal = vcg::tri::Allocator<MeshType>:: template GetPerVertexAttribute<Point3f>(inputM, std::string("BentNormal"));
             computeAmbientOcclusionElements(
                 inputM.vert, bentNormal, directions,
                 [](const typename MeshType::VertexType &v) { return Point3f::Construct(v.P()); },
                 [](const typename MeshType::VertexType &) { return Point3f(); },
-                false, cb);
+                false, onRay, cb);
             release_global_resources();
         }
 
