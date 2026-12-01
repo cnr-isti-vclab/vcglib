@@ -50,7 +50,7 @@ var searchData=
   ['coord3f_47',['Coord3f',['../classvcg_1_1vertex_1_1Coord3f.html',1,'vcg::vertex']]],
   ['coord_3c_20vcg_3a_3apoint3d_2c_20t_20_3e_48',['Coord&lt; vcg::Point3d, T &gt;',['../classvcg_1_1vertex_1_1Coord.html',1,'vcg::vertex']]],
   ['coord_3c_20vcg_3a_3apoint3f_2c_20t_20_3e_49',['Coord&lt; vcg::Point3f, T &gt;',['../classvcg_1_1vertex_1_1Coord.html',1,'vcg::vertex']]],
-  ['countbitlargepolygons_50',['CountBitLargePolygons',['../classvcg_1_1tri_1_1Clean.html#a61d77b3d5e24c8f93ba8491b2c471ffa',1,'vcg::tri::Clean']]],
+  ['countbitlargepolygons_50',['CountBitLargePolygons',['../classvcg_1_1tri_1_1Clean.html#abc59bad615457dd50645f53fca5fb972',1,'vcg::tri::Clean']]],
   ['countbitpolygons_51',['CountBitPolygons',['../classvcg_1_1tri_1_1Clean.html#a9c6c2bc10401f88e7696d510520769fe',1,'vcg::tri::Clean']]],
   ['countbitquads_52',['CountBitQuads',['../classvcg_1_1tri_1_1Clean.html#a92777843f15815542e06407a9d8909e7',1,'vcg::tri::Clean']]],
   ['countbittris_53',['CountBitTris',['../classvcg_1_1tri_1_1Clean.html#ab4862a684b7b901240f501c4df9c4b52',1,'vcg::tri::Clean']]],

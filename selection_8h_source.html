@@ -631,102 +631,125 @@ $(function() {
 <div class="line"><a id="l00599" name="l00599"></a><span class="lineno">  599</span>  }</div>
 <div class="line"><a id="l00600" name="l00600"></a><span class="lineno">  600</span>  <span class="keywordflow">return</span> selCnt;</div>
 <div class="line"><a id="l00601" name="l00601"></a><span class="lineno">  601</span>}</div>
-<div class="line"><a id="l00603" name="l00603"></a><span class="lineno"><a class="line" href="classvcg_1_1tri_1_1UpdateSelection.html#a254eae192061545f93e95c47ab4a9bd8">  603</a></span><span class="keyword">static</span> <span class="keywordtype">size_t</span> <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#a254eae192061545f93e95c47ab4a9bd8">FaceFromQualityRange</a>(MeshType &amp;m,<span class="keywordtype">float</span> minq, <span class="keywordtype">float</span> maxq, <span class="keywordtype">bool</span> preserveSelection=<span class="keyword">false</span>)</div>
-<div class="line"><a id="l00604" name="l00604"></a><span class="lineno">  604</span>{</div>
-<div class="line"><a id="l00605" name="l00605"></a><span class="lineno">  605</span>  <span class="keywordtype">size_t</span> selCnt=0;</div>
-<div class="line"><a id="l00606" name="l00606"></a><span class="lineno">  606</span>  <span class="keywordflow">if</span>(!preserveSelection) <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#ae63a7771617474822e18a60ca22bb437">FaceClear</a>(m);</div>
-<div class="line"><a id="l00607" name="l00607"></a><span class="lineno">  607</span>  RequirePerFaceQuality(m);</div>
-<div class="line"><a id="l00608" name="l00608"></a><span class="lineno">  608</span>  <span class="keywordflow">for</span>(FaceIterator fi=m.face.begin();fi!=m.face.end();++fi)</div>
-<div class="line"><a id="l00609" name="l00609"></a><span class="lineno">  609</span>      <span class="keywordflow">if</span>(!(*fi).IsD())</div>
-<div class="line"><a id="l00610" name="l00610"></a><span class="lineno">  610</span>      {</div>
-<div class="line"><a id="l00611" name="l00611"></a><span class="lineno">  611</span>        <span class="keywordflow">if</span>( (*fi).Q()&gt;=minq &amp;&amp;  (*fi).Q()&lt;=maxq )</div>
-<div class="line"><a id="l00612" name="l00612"></a><span class="lineno">  612</span>          {</div>
-<div class="line"><a id="l00613" name="l00613"></a><span class="lineno">  613</span>            (*fi).SetS();</div>
-<div class="line"><a id="l00614" name="l00614"></a><span class="lineno">  614</span>            ++selCnt;</div>
-<div class="line"><a id="l00615" name="l00615"></a><span class="lineno">  615</span>          }</div>
-<div class="line"><a id="l00616" name="l00616"></a><span class="lineno">  616</span>      }</div>
-<div class="line"><a id="l00617" name="l00617"></a><span class="lineno">  617</span>  <span class="keywordflow">return</span> selCnt;</div>
-<div class="line"><a id="l00618" name="l00618"></a><span class="lineno">  618</span>}</div>
-<div class="line"><a id="l00619" name="l00619"></a><span class="lineno">  619</span> </div>
-<div class="line"><a id="l00621" name="l00621"></a><span class="lineno"><a class="line" href="classvcg_1_1tri_1_1UpdateSelection.html#aa7f38a870b27a8b2f368555c329ab53a">  621</a></span><span class="keyword">static</span> <span class="keywordtype">size_t</span> <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#aa7f38a870b27a8b2f368555c329ab53a">VertexFromQualityRange</a>(MeshType &amp;m,<span class="keywordtype">float</span> minq, <span class="keywordtype">float</span> maxq, <span class="keywordtype">bool</span> preserveSelection=<span class="keyword">false</span>)</div>
-<div class="line"><a id="l00622" name="l00622"></a><span class="lineno">  622</span>{</div>
-<div class="line"><a id="l00623" name="l00623"></a><span class="lineno">  623</span>  <span class="keywordtype">size_t</span> selCnt=0;</div>
-<div class="line"><a id="l00624" name="l00624"></a><span class="lineno">  624</span>  <span class="keywordflow">if</span>(!preserveSelection) <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#a86b4f6e73d4bf479b7474234ae5aec9f">VertexClear</a>(m);</div>
-<div class="line"><a id="l00625" name="l00625"></a><span class="lineno">  625</span>  RequirePerVertexQuality(m);</div>
-<div class="line"><a id="l00626" name="l00626"></a><span class="lineno">  626</span>  <span class="keywordflow">for</span>(VertexIterator vi=m.vert.begin();vi!=m.vert.end();++vi)</div>
-<div class="line"><a id="l00627" name="l00627"></a><span class="lineno">  627</span>      <span class="keywordflow">if</span>(!(*vi).IsD())</div>
-<div class="line"><a id="l00628" name="l00628"></a><span class="lineno">  628</span>      {</div>
-<div class="line"><a id="l00629" name="l00629"></a><span class="lineno">  629</span>        <span class="keywordflow">if</span>( (*vi).Q()&gt;=minq &amp;&amp;  (*vi).Q()&lt;=maxq )</div>
-<div class="line"><a id="l00630" name="l00630"></a><span class="lineno">  630</span>                    {</div>
-<div class="line"><a id="l00631" name="l00631"></a><span class="lineno">  631</span>                        (*vi).SetS();</div>
-<div class="line"><a id="l00632" name="l00632"></a><span class="lineno">  632</span>                        ++selCnt;</div>
-<div class="line"><a id="l00633" name="l00633"></a><span class="lineno">  633</span>                    }</div>
-<div class="line"><a id="l00634" name="l00634"></a><span class="lineno">  634</span>      }</div>
-<div class="line"><a id="l00635" name="l00635"></a><span class="lineno">  635</span>  <span class="keywordflow">return</span> selCnt;</div>
-<div class="line"><a id="l00636" name="l00636"></a><span class="lineno">  636</span>}</div>
-<div class="line"><a id="l00637" name="l00637"></a><span class="lineno">  637</span> </div>
-<div class="line"><a id="l00639" name="l00639"></a><span class="lineno"><a class="line" href="classvcg_1_1tri_1_1UpdateSelection.html#aec98aaeac158780f6fc9ed76412102a5">  639</a></span><span class="keyword">static</span> <span class="keywordtype">size_t</span> <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#aec98aaeac158780f6fc9ed76412102a5">VertexInBox</a>( MeshType &amp; m, <span class="keyword">const</span> <a class="code hl_class" href="classvcg_1_1Box3.html">Box3Type</a> &amp;bb, <span class="keywordtype">bool</span> preserveSelection=<span class="keyword">false</span>)</div>
-<div class="line"><a id="l00640" name="l00640"></a><span class="lineno">  640</span>{</div>
-<div class="line"><a id="l00641" name="l00641"></a><span class="lineno">  641</span>  <span class="keywordflow">if</span>(!preserveSelection) <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#a86b4f6e73d4bf479b7474234ae5aec9f">VertexClear</a>(m);</div>
-<div class="line"><a id="l00642" name="l00642"></a><span class="lineno">  642</span>  <span class="keywordtype">int</span> selCnt=0;</div>
-<div class="line"><a id="l00643" name="l00643"></a><span class="lineno">  643</span>  <span class="keywordflow">for</span> (VertexIterator vi = m.vert.begin(); vi != m.vert.end(); ++vi) <span class="keywordflow">if</span>(!(*vi).IsD())</div>
-<div class="line"><a id="l00644" name="l00644"></a><span class="lineno">  644</span>  {</div>
-<div class="line"><a id="l00645" name="l00645"></a><span class="lineno">  645</span>    <span class="keywordflow">if</span>(bb.<a class="code hl_function" href="classvcg_1_1Box3.html#a3ddcf6d6d832ef09d798ec95a41f5f81">IsIn</a>((*vi).cP()) ) {</div>
-<div class="line"><a id="l00646" name="l00646"></a><span class="lineno">  646</span>      (*vi).SetS();</div>
-<div class="line"><a id="l00647" name="l00647"></a><span class="lineno">  647</span>      ++selCnt;</div>
-<div class="line"><a id="l00648" name="l00648"></a><span class="lineno">  648</span>    }</div>
-<div class="line"><a id="l00649" name="l00649"></a><span class="lineno">  649</span>  }</div>
+<div class="line"><a id="l00612" name="l00612"></a><span class="lineno"><a class="line" href="classvcg_1_1tri_1_1UpdateSelection.html#a354c89d6b97bb0af9f1426baa9d9b956">  612</a></span><span class="keyword">static</span> <span class="keywordtype">size_t</span> <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#a354c89d6b97bb0af9f1426baa9d9b956">FacePolygonExpand</a>(MeshType &amp;m)</div>
+<div class="line"><a id="l00613" name="l00613"></a><span class="lineno">  613</span>{</div>
+<div class="line"><a id="l00614" name="l00614"></a><span class="lineno">  614</span>  RequireFFAdjacency(m);</div>
+<div class="line"><a id="l00615" name="l00615"></a><span class="lineno">  615</span>  std::vector&lt;FacePointer&gt; stack;</div>
+<div class="line"><a id="l00616" name="l00616"></a><span class="lineno">  616</span>  <a class="code hl_function" href="group__trimesh.html#ga41d6e87d2b9988bd38353c64f1cc32fb">ForEachFace</a>(m, [&amp;](FaceType &amp;f){</div>
+<div class="line"><a id="l00617" name="l00617"></a><span class="lineno">  617</span>    <span class="keywordflow">if</span>(f.IsS()) stack.push_back(&amp;f);</div>
+<div class="line"><a id="l00618" name="l00618"></a><span class="lineno">  618</span>  });</div>
+<div class="line"><a id="l00619" name="l00619"></a><span class="lineno">  619</span>  <span class="keywordtype">size_t</span> selCnt=0;</div>
+<div class="line"><a id="l00620" name="l00620"></a><span class="lineno">  620</span>  <span class="keywordflow">while</span>(!stack.empty())</div>
+<div class="line"><a id="l00621" name="l00621"></a><span class="lineno">  621</span>  {</div>
+<div class="line"><a id="l00622" name="l00622"></a><span class="lineno">  622</span>    FacePointer fp = stack.back();</div>
+<div class="line"><a id="l00623" name="l00623"></a><span class="lineno">  623</span>    stack.pop_back();</div>
+<div class="line"><a id="l00624" name="l00624"></a><span class="lineno">  624</span>    <span class="keywordflow">for</span>(<span class="keywordtype">int</span> i=0;i&lt;fp-&gt;VN();++i)</div>
+<div class="line"><a id="l00625" name="l00625"></a><span class="lineno">  625</span>      <span class="keywordflow">if</span>(fp-&gt;IsF(i) &amp;&amp; !<a class="code hl_function" href="namespacevcg_1_1face.html#a2c84b49d422ed67ff3d9853d83175545">face::IsBorder</a>(*fp,i) &amp;&amp; !fp-&gt;FFp(i)-&gt;IsS())</div>
+<div class="line"><a id="l00626" name="l00626"></a><span class="lineno">  626</span>      {</div>
+<div class="line"><a id="l00627" name="l00627"></a><span class="lineno">  627</span>        fp-&gt;FFp(i)-&gt;SetS();</div>
+<div class="line"><a id="l00628" name="l00628"></a><span class="lineno">  628</span>        ++selCnt;</div>
+<div class="line"><a id="l00629" name="l00629"></a><span class="lineno">  629</span>        stack.push_back(fp-&gt;FFp(i));</div>
+<div class="line"><a id="l00630" name="l00630"></a><span class="lineno">  630</span>      }</div>
+<div class="line"><a id="l00631" name="l00631"></a><span class="lineno">  631</span>  }</div>
+<div class="line"><a id="l00632" name="l00632"></a><span class="lineno">  632</span>  <span class="keywordflow">return</span> selCnt;</div>
+<div class="line"><a id="l00633" name="l00633"></a><span class="lineno">  633</span>}</div>
+<div class="line"><a id="l00634" name="l00634"></a><span class="lineno">  634</span> </div>
+<div class="line"><a id="l00636" name="l00636"></a><span class="lineno"><a class="line" href="classvcg_1_1tri_1_1UpdateSelection.html#a254eae192061545f93e95c47ab4a9bd8">  636</a></span><span class="keyword">static</span> <span class="keywordtype">size_t</span> <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#a254eae192061545f93e95c47ab4a9bd8">FaceFromQualityRange</a>(MeshType &amp;m,<span class="keywordtype">float</span> minq, <span class="keywordtype">float</span> maxq, <span class="keywordtype">bool</span> preserveSelection=<span class="keyword">false</span>)</div>
+<div class="line"><a id="l00637" name="l00637"></a><span class="lineno">  637</span>{</div>
+<div class="line"><a id="l00638" name="l00638"></a><span class="lineno">  638</span>  <span class="keywordtype">size_t</span> selCnt=0;</div>
+<div class="line"><a id="l00639" name="l00639"></a><span class="lineno">  639</span>  <span class="keywordflow">if</span>(!preserveSelection) <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#ae63a7771617474822e18a60ca22bb437">FaceClear</a>(m);</div>
+<div class="line"><a id="l00640" name="l00640"></a><span class="lineno">  640</span>  RequirePerFaceQuality(m);</div>
+<div class="line"><a id="l00641" name="l00641"></a><span class="lineno">  641</span>  <span class="keywordflow">for</span>(FaceIterator fi=m.face.begin();fi!=m.face.end();++fi)</div>
+<div class="line"><a id="l00642" name="l00642"></a><span class="lineno">  642</span>      <span class="keywordflow">if</span>(!(*fi).IsD())</div>
+<div class="line"><a id="l00643" name="l00643"></a><span class="lineno">  643</span>      {</div>
+<div class="line"><a id="l00644" name="l00644"></a><span class="lineno">  644</span>        <span class="keywordflow">if</span>( (*fi).Q()&gt;=minq &amp;&amp;  (*fi).Q()&lt;=maxq )</div>
+<div class="line"><a id="l00645" name="l00645"></a><span class="lineno">  645</span>          {</div>
+<div class="line"><a id="l00646" name="l00646"></a><span class="lineno">  646</span>            (*fi).SetS();</div>
+<div class="line"><a id="l00647" name="l00647"></a><span class="lineno">  647</span>            ++selCnt;</div>
+<div class="line"><a id="l00648" name="l00648"></a><span class="lineno">  648</span>          }</div>
+<div class="line"><a id="l00649" name="l00649"></a><span class="lineno">  649</span>      }</div>
 <div class="line"><a id="l00650" name="l00650"></a><span class="lineno">  650</span>  <span class="keywordflow">return</span> selCnt;</div>
 <div class="line"><a id="l00651" name="l00651"></a><span class="lineno">  651</span>}</div>
 <div class="line"><a id="l00652" name="l00652"></a><span class="lineno">  652</span> </div>
-<div class="line"><a id="l00656" name="l00656"></a><span class="lineno"><a class="line" href="classvcg_1_1tri_1_1UpdateSelection.html#ac0f023ff0a4f8f9f759c45f829b8e688">  656</a></span><span class="keyword">static</span> <span class="keywordtype">size_t</span> <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#ac0f023ff0a4f8f9f759c45f829b8e688">VertexCornerBorder</a>(MeshType &amp;m, ScalarType angleRad, <span class="keywordtype">bool</span> preserveSelection=<span class="keyword">false</span>)</div>
-<div class="line"><a id="l00657" name="l00657"></a><span class="lineno">  657</span>{</div>
-<div class="line"><a id="l00658" name="l00658"></a><span class="lineno">  658</span>  <span class="keywordflow">if</span>(!preserveSelection) <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#a86b4f6e73d4bf479b7474234ae5aec9f">VertexClear</a>(m);</div>
-<div class="line"><a id="l00659" name="l00659"></a><span class="lineno">  659</span>  SimpleTempData&lt;typename MeshType::VertContainer, ScalarType &gt; angleSumH(m.vert,0);</div>
-<div class="line"><a id="l00660" name="l00660"></a><span class="lineno">  660</span>  <span class="keywordtype">int</span> selCnt=0;</div>
-<div class="line"><a id="l00661" name="l00661"></a><span class="lineno">  661</span>  <span class="keywordflow">for</span>(<span class="keyword">auto</span> vi=m.vert.begin();vi!=m.vert.end();++vi) <span class="keywordflow">if</span>(!(*vi).IsD())</div>
-<div class="line"><a id="l00662" name="l00662"></a><span class="lineno">  662</span>    angleSumH[vi]=0;</div>
-<div class="line"><a id="l00663" name="l00663"></a><span class="lineno">  663</span>  </div>
-<div class="line"><a id="l00664" name="l00664"></a><span class="lineno">  664</span>  <span class="keywordflow">for</span>(<span class="keyword">auto</span> fi=m.face.begin();fi!=m.face.end();++fi) <span class="keywordflow">if</span>(!(*fi).IsD())</div>
-<div class="line"><a id="l00665" name="l00665"></a><span class="lineno">  665</span>  {</div>
-<div class="line"><a id="l00666" name="l00666"></a><span class="lineno">  666</span>    <span class="keywordflow">for</span>(<span class="keywordtype">int</span> i=0;i&lt;(*fi).VN();++i)</div>
-<div class="line"><a id="l00667" name="l00667"></a><span class="lineno">  667</span>      angleSumH[fi-&gt;V(i)] += <a class="code hl_function" href="namespacevcg_1_1face.html#a11e93c4703b1fb2f1e265a6ad1cdda0d">face::WedgeAngleRad</a>(*fi,i);</div>
-<div class="line"><a id="l00668" name="l00668"></a><span class="lineno">  668</span>  }</div>
-<div class="line"><a id="l00669" name="l00669"></a><span class="lineno">  669</span>  </div>
-<div class="line"><a id="l00670" name="l00670"></a><span class="lineno">  670</span>  <span class="keywordflow">for</span>(<span class="keyword">auto</span> vi=m.vert.begin();vi!=m.vert.end();++vi) <span class="keywordflow">if</span>(!(*vi).IsD())</div>
-<div class="line"><a id="l00671" name="l00671"></a><span class="lineno">  671</span>  {</div>
-<div class="line"><a id="l00672" name="l00672"></a><span class="lineno">  672</span>    <span class="keywordflow">if</span>(angleSumH[vi]&lt;angleRad &amp;&amp; vi-&gt;IsB())</div>
-<div class="line"><a id="l00673" name="l00673"></a><span class="lineno">  673</span>    {</div>
-<div class="line"><a id="l00674" name="l00674"></a><span class="lineno">  674</span>      (*vi).SetS();</div>
-<div class="line"><a id="l00675" name="l00675"></a><span class="lineno">  675</span>      ++selCnt;</div>
-<div class="line"><a id="l00676" name="l00676"></a><span class="lineno">  676</span>    }</div>
-<div class="line"><a id="l00677" name="l00677"></a><span class="lineno">  677</span>  }</div>
-<div class="line"><a id="l00678" name="l00678"></a><span class="lineno">  678</span>  <span class="keywordflow">return</span> selCnt;</div>
-<div class="line"><a id="l00679" name="l00679"></a><span class="lineno">  679</span>}</div>
-<div class="line"><a id="l00680" name="l00680"></a><span class="lineno">  680</span> </div>
-<div class="line"><a id="l00681" name="l00681"></a><span class="lineno">  681</span> </div>
-<div class="line"><a id="l00682" name="l00682"></a><span class="lineno">  682</span><span class="keywordtype">void</span> VertexNonManifoldEdges(MeshType &amp;m, <span class="keywordtype">bool</span> preserveSelection=<span class="keyword">false</span>)</div>
-<div class="line"><a id="l00683" name="l00683"></a><span class="lineno">  683</span>{</div>
-<div class="line"><a id="l00684" name="l00684"></a><span class="lineno">  684</span>  tri::RequireFFAdjacency(m);</div>
+<div class="line"><a id="l00654" name="l00654"></a><span class="lineno"><a class="line" href="classvcg_1_1tri_1_1UpdateSelection.html#aa7f38a870b27a8b2f368555c329ab53a">  654</a></span><span class="keyword">static</span> <span class="keywordtype">size_t</span> <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#aa7f38a870b27a8b2f368555c329ab53a">VertexFromQualityRange</a>(MeshType &amp;m,<span class="keywordtype">float</span> minq, <span class="keywordtype">float</span> maxq, <span class="keywordtype">bool</span> preserveSelection=<span class="keyword">false</span>)</div>
+<div class="line"><a id="l00655" name="l00655"></a><span class="lineno">  655</span>{</div>
+<div class="line"><a id="l00656" name="l00656"></a><span class="lineno">  656</span>  <span class="keywordtype">size_t</span> selCnt=0;</div>
+<div class="line"><a id="l00657" name="l00657"></a><span class="lineno">  657</span>  <span class="keywordflow">if</span>(!preserveSelection) <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#a86b4f6e73d4bf479b7474234ae5aec9f">VertexClear</a>(m);</div>
+<div class="line"><a id="l00658" name="l00658"></a><span class="lineno">  658</span>  RequirePerVertexQuality(m);</div>
+<div class="line"><a id="l00659" name="l00659"></a><span class="lineno">  659</span>  <span class="keywordflow">for</span>(VertexIterator vi=m.vert.begin();vi!=m.vert.end();++vi)</div>
+<div class="line"><a id="l00660" name="l00660"></a><span class="lineno">  660</span>      <span class="keywordflow">if</span>(!(*vi).IsD())</div>
+<div class="line"><a id="l00661" name="l00661"></a><span class="lineno">  661</span>      {</div>
+<div class="line"><a id="l00662" name="l00662"></a><span class="lineno">  662</span>        <span class="keywordflow">if</span>( (*vi).Q()&gt;=minq &amp;&amp;  (*vi).Q()&lt;=maxq )</div>
+<div class="line"><a id="l00663" name="l00663"></a><span class="lineno">  663</span>                    {</div>
+<div class="line"><a id="l00664" name="l00664"></a><span class="lineno">  664</span>                        (*vi).SetS();</div>
+<div class="line"><a id="l00665" name="l00665"></a><span class="lineno">  665</span>                        ++selCnt;</div>
+<div class="line"><a id="l00666" name="l00666"></a><span class="lineno">  666</span>                    }</div>
+<div class="line"><a id="l00667" name="l00667"></a><span class="lineno">  667</span>      }</div>
+<div class="line"><a id="l00668" name="l00668"></a><span class="lineno">  668</span>  <span class="keywordflow">return</span> selCnt;</div>
+<div class="line"><a id="l00669" name="l00669"></a><span class="lineno">  669</span>}</div>
+<div class="line"><a id="l00670" name="l00670"></a><span class="lineno">  670</span> </div>
+<div class="line"><a id="l00672" name="l00672"></a><span class="lineno"><a class="line" href="classvcg_1_1tri_1_1UpdateSelection.html#aec98aaeac158780f6fc9ed76412102a5">  672</a></span><span class="keyword">static</span> <span class="keywordtype">size_t</span> <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#aec98aaeac158780f6fc9ed76412102a5">VertexInBox</a>( MeshType &amp; m, <span class="keyword">const</span> <a class="code hl_class" href="classvcg_1_1Box3.html">Box3Type</a> &amp;bb, <span class="keywordtype">bool</span> preserveSelection=<span class="keyword">false</span>)</div>
+<div class="line"><a id="l00673" name="l00673"></a><span class="lineno">  673</span>{</div>
+<div class="line"><a id="l00674" name="l00674"></a><span class="lineno">  674</span>  <span class="keywordflow">if</span>(!preserveSelection) <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#a86b4f6e73d4bf479b7474234ae5aec9f">VertexClear</a>(m);</div>
+<div class="line"><a id="l00675" name="l00675"></a><span class="lineno">  675</span>  <span class="keywordtype">int</span> selCnt=0;</div>
+<div class="line"><a id="l00676" name="l00676"></a><span class="lineno">  676</span>  <span class="keywordflow">for</span> (VertexIterator vi = m.vert.begin(); vi != m.vert.end(); ++vi) <span class="keywordflow">if</span>(!(*vi).IsD())</div>
+<div class="line"><a id="l00677" name="l00677"></a><span class="lineno">  677</span>  {</div>
+<div class="line"><a id="l00678" name="l00678"></a><span class="lineno">  678</span>    <span class="keywordflow">if</span>(bb.<a class="code hl_function" href="classvcg_1_1Box3.html#a3ddcf6d6d832ef09d798ec95a41f5f81">IsIn</a>((*vi).cP()) ) {</div>
+<div class="line"><a id="l00679" name="l00679"></a><span class="lineno">  679</span>      (*vi).SetS();</div>
+<div class="line"><a id="l00680" name="l00680"></a><span class="lineno">  680</span>      ++selCnt;</div>
+<div class="line"><a id="l00681" name="l00681"></a><span class="lineno">  681</span>    }</div>
+<div class="line"><a id="l00682" name="l00682"></a><span class="lineno">  682</span>  }</div>
+<div class="line"><a id="l00683" name="l00683"></a><span class="lineno">  683</span>  <span class="keywordflow">return</span> selCnt;</div>
+<div class="line"><a id="l00684" name="l00684"></a><span class="lineno">  684</span>}</div>
 <div class="line"><a id="l00685" name="l00685"></a><span class="lineno">  685</span> </div>
-<div class="line"><a id="l00686" name="l00686"></a><span class="lineno">  686</span>  <span class="keywordflow">if</span>(!preserveSelection) <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#a86b4f6e73d4bf479b7474234ae5aec9f">VertexClear</a>(m);</div>
-<div class="line"><a id="l00687" name="l00687"></a><span class="lineno">  687</span>  <span class="keywordflow">for</span> (FaceIterator fi = m.face.begin(); fi != m.face.end(); ++fi)  <span class="keywordflow">if</span> (!fi-&gt;IsD())</div>
-<div class="line"><a id="l00688" name="l00688"></a><span class="lineno">  688</span>    {</div>
-<div class="line"><a id="l00689" name="l00689"></a><span class="lineno">  689</span>      <span class="keywordflow">for</span>(<span class="keywordtype">int</span> i=0;i&lt;fi-&gt;VN();++i)</div>
-<div class="line"><a id="l00690" name="l00690"></a><span class="lineno">  690</span>      <span class="keywordflow">if</span>(!IsManifold(*fi,i)){</div>
-<div class="line"><a id="l00691" name="l00691"></a><span class="lineno">  691</span>        (*fi).V0(i)-&gt;SetS();</div>
-<div class="line"><a id="l00692" name="l00692"></a><span class="lineno">  692</span>        (*fi).V1(i)-&gt;SetS();</div>
-<div class="line"><a id="l00693" name="l00693"></a><span class="lineno">  693</span>        }</div>
-<div class="line"><a id="l00694" name="l00694"></a><span class="lineno">  694</span>    }</div>
-<div class="line"><a id="l00695" name="l00695"></a><span class="lineno">  695</span>}</div>
-<div class="line"><a id="l00696" name="l00696"></a><span class="lineno">  696</span> </div>
-<div class="line"><a id="l00697" name="l00697"></a><span class="lineno">  697</span>}; <span class="comment">// end class</span></div>
-<div class="line"><a id="l00698" name="l00698"></a><span class="lineno">  698</span> </div>
-<div class="line"><a id="l00699" name="l00699"></a><span class="lineno">  699</span>}   <span class="comment">// End namespace</span></div>
-<div class="line"><a id="l00700" name="l00700"></a><span class="lineno">  700</span>}   <span class="comment">// End namespace</span></div>
-<div class="line"><a id="l00701" name="l00701"></a><span class="lineno">  701</span> </div>
-<div class="line"><a id="l00702" name="l00702"></a><span class="lineno">  702</span> </div>
-<div class="line"><a id="l00703" name="l00703"></a><span class="lineno">  703</span><span class="preprocessor">#endif</span></div>
+<div class="line"><a id="l00689" name="l00689"></a><span class="lineno"><a class="line" href="classvcg_1_1tri_1_1UpdateSelection.html#ac0f023ff0a4f8f9f759c45f829b8e688">  689</a></span><span class="keyword">static</span> <span class="keywordtype">size_t</span> <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#ac0f023ff0a4f8f9f759c45f829b8e688">VertexCornerBorder</a>(MeshType &amp;m, ScalarType angleRad, <span class="keywordtype">bool</span> preserveSelection=<span class="keyword">false</span>)</div>
+<div class="line"><a id="l00690" name="l00690"></a><span class="lineno">  690</span>{</div>
+<div class="line"><a id="l00691" name="l00691"></a><span class="lineno">  691</span>  <span class="keywordflow">if</span>(!preserveSelection) <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#a86b4f6e73d4bf479b7474234ae5aec9f">VertexClear</a>(m);</div>
+<div class="line"><a id="l00692" name="l00692"></a><span class="lineno">  692</span>  SimpleTempData&lt;typename MeshType::VertContainer, ScalarType &gt; angleSumH(m.vert,0);</div>
+<div class="line"><a id="l00693" name="l00693"></a><span class="lineno">  693</span>  <span class="keywordtype">int</span> selCnt=0;</div>
+<div class="line"><a id="l00694" name="l00694"></a><span class="lineno">  694</span>  <span class="keywordflow">for</span>(<span class="keyword">auto</span> vi=m.vert.begin();vi!=m.vert.end();++vi) <span class="keywordflow">if</span>(!(*vi).IsD())</div>
+<div class="line"><a id="l00695" name="l00695"></a><span class="lineno">  695</span>    angleSumH[vi]=0;</div>
+<div class="line"><a id="l00696" name="l00696"></a><span class="lineno">  696</span>  </div>
+<div class="line"><a id="l00697" name="l00697"></a><span class="lineno">  697</span>  <span class="keywordflow">for</span>(<span class="keyword">auto</span> fi=m.face.begin();fi!=m.face.end();++fi) <span class="keywordflow">if</span>(!(*fi).IsD())</div>
+<div class="line"><a id="l00698" name="l00698"></a><span class="lineno">  698</span>  {</div>
+<div class="line"><a id="l00699" name="l00699"></a><span class="lineno">  699</span>    <span class="keywordflow">for</span>(<span class="keywordtype">int</span> i=0;i&lt;(*fi).VN();++i)</div>
+<div class="line"><a id="l00700" name="l00700"></a><span class="lineno">  700</span>      angleSumH[fi-&gt;V(i)] += <a class="code hl_function" href="namespacevcg_1_1face.html#a11e93c4703b1fb2f1e265a6ad1cdda0d">face::WedgeAngleRad</a>(*fi,i);</div>
+<div class="line"><a id="l00701" name="l00701"></a><span class="lineno">  701</span>  }</div>
+<div class="line"><a id="l00702" name="l00702"></a><span class="lineno">  702</span>  </div>
+<div class="line"><a id="l00703" name="l00703"></a><span class="lineno">  703</span>  <span class="keywordflow">for</span>(<span class="keyword">auto</span> vi=m.vert.begin();vi!=m.vert.end();++vi) <span class="keywordflow">if</span>(!(*vi).IsD())</div>
+<div class="line"><a id="l00704" name="l00704"></a><span class="lineno">  704</span>  {</div>
+<div class="line"><a id="l00705" name="l00705"></a><span class="lineno">  705</span>    <span class="keywordflow">if</span>(angleSumH[vi]&lt;angleRad &amp;&amp; vi-&gt;IsB())</div>
+<div class="line"><a id="l00706" name="l00706"></a><span class="lineno">  706</span>    {</div>
+<div class="line"><a id="l00707" name="l00707"></a><span class="lineno">  707</span>      (*vi).SetS();</div>
+<div class="line"><a id="l00708" name="l00708"></a><span class="lineno">  708</span>      ++selCnt;</div>
+<div class="line"><a id="l00709" name="l00709"></a><span class="lineno">  709</span>    }</div>
+<div class="line"><a id="l00710" name="l00710"></a><span class="lineno">  710</span>  }</div>
+<div class="line"><a id="l00711" name="l00711"></a><span class="lineno">  711</span>  <span class="keywordflow">return</span> selCnt;</div>
+<div class="line"><a id="l00712" name="l00712"></a><span class="lineno">  712</span>}</div>
+<div class="line"><a id="l00713" name="l00713"></a><span class="lineno">  713</span> </div>
+<div class="line"><a id="l00714" name="l00714"></a><span class="lineno">  714</span> </div>
+<div class="line"><a id="l00715" name="l00715"></a><span class="lineno">  715</span><span class="keywordtype">void</span> VertexNonManifoldEdges(MeshType &amp;m, <span class="keywordtype">bool</span> preserveSelection=<span class="keyword">false</span>)</div>
+<div class="line"><a id="l00716" name="l00716"></a><span class="lineno">  716</span>{</div>
+<div class="line"><a id="l00717" name="l00717"></a><span class="lineno">  717</span>  tri::RequireFFAdjacency(m);</div>
+<div class="line"><a id="l00718" name="l00718"></a><span class="lineno">  718</span> </div>
+<div class="line"><a id="l00719" name="l00719"></a><span class="lineno">  719</span>  <span class="keywordflow">if</span>(!preserveSelection) <a class="code hl_function" href="classvcg_1_1tri_1_1UpdateSelection.html#a86b4f6e73d4bf479b7474234ae5aec9f">VertexClear</a>(m);</div>
+<div class="line"><a id="l00720" name="l00720"></a><span class="lineno">  720</span>  <span class="keywordflow">for</span> (FaceIterator fi = m.face.begin(); fi != m.face.end(); ++fi)  <span class="keywordflow">if</span> (!fi-&gt;IsD())</div>
+<div class="line"><a id="l00721" name="l00721"></a><span class="lineno">  721</span>    {</div>
+<div class="line"><a id="l00722" name="l00722"></a><span class="lineno">  722</span>      <span class="keywordflow">for</span>(<span class="keywordtype">int</span> i=0;i&lt;fi-&gt;VN();++i)</div>
+<div class="line"><a id="l00723" name="l00723"></a><span class="lineno">  723</span>      <span class="keywordflow">if</span>(!IsManifold(*fi,i)){</div>
+<div class="line"><a id="l00724" name="l00724"></a><span class="lineno">  724</span>        (*fi).V0(i)-&gt;SetS();</div>
+<div class="line"><a id="l00725" name="l00725"></a><span class="lineno">  725</span>        (*fi).V1(i)-&gt;SetS();</div>
+<div class="line"><a id="l00726" name="l00726"></a><span class="lineno">  726</span>        }</div>
+<div class="line"><a id="l00727" name="l00727"></a><span class="lineno">  727</span>    }</div>
+<div class="line"><a id="l00728" name="l00728"></a><span class="lineno">  728</span>}</div>
+<div class="line"><a id="l00729" name="l00729"></a><span class="lineno">  729</span> </div>
+<div class="line"><a id="l00730" name="l00730"></a><span class="lineno">  730</span>}; <span class="comment">// end class</span></div>
+<div class="line"><a id="l00731" name="l00731"></a><span class="lineno">  731</span> </div>
+<div class="line"><a id="l00732" name="l00732"></a><span class="lineno">  732</span>}   <span class="comment">// End namespace</span></div>
+<div class="line"><a id="l00733" name="l00733"></a><span class="lineno">  733</span>}   <span class="comment">// End namespace</span></div>
+<div class="line"><a id="l00734" name="l00734"></a><span class="lineno">  734</span> </div>
+<div class="line"><a id="l00735" name="l00735"></a><span class="lineno">  735</span> </div>
+<div class="line"><a id="l00736" name="l00736"></a><span class="lineno">  736</span><span class="preprocessor">#endif</span></div>
 <div class="ttc" id="aclassvcg_1_1Box3_html"><div class="ttname"><a href="classvcg_1_1Box3.html">vcg::Box3</a></div><div class="ttdef"><b>Definition:</b> box3.h:42</div></div>
 <div class="ttc" id="aclassvcg_1_1Box3_html_a3ddcf6d6d832ef09d798ec95a41f5f81"><div class="ttname"><a href="classvcg_1_1Box3.html#a3ddcf6d6d832ef09d798ec95a41f5f81">vcg::Box3::IsIn</a></div><div class="ttdeci">bool IsIn(const Point3&lt; BoxScalarType &gt; &amp;p) const</div><div class="ttdef"><b>Definition:</b> box3.h:194</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1Allocator_html"><div class="ttname"><a href="classvcg_1_1tri_1_1Allocator.html">vcg::tri::Allocator</a></div><div class="ttdoc">Class to safely add and delete elements in a mesh.</div><div class="ttdef"><b>Definition:</b> allocate.h:99</div></div>
@@ -740,8 +763,9 @@ $(function() {
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a2033dcb9ef0c22b70af59c5108e0274a"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a2033dcb9ef0c22b70af59c5108e0274a">vcg::tri::UpdateSelection::VertexInvert</a></div><div class="ttdeci">static size_t VertexInvert(MeshType &amp;m)</div><div class="ttdoc">This function inverts the selection flag for all the vertices.</div><div class="ttdef"><b>Definition:</b> selection.h:367</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a235cabdd6fd99ff03f5002d84a51f1ab"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a235cabdd6fd99ff03f5002d84a51f1ab">vcg::tri::UpdateSelection::TetraAll</a></div><div class="ttdeci">static size_t TetraAll(MeshType &amp;m)</div><div class="ttdoc">This function select all the tetras.</div><div class="ttdef"><b>Definition:</b> selection.h:227</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a24196ccc9baf3db6b1d8f15ac8a7576e"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a24196ccc9baf3db6b1d8f15ac8a7576e">vcg::tri::UpdateSelection::VertexCount</a></div><div class="ttdeci">static size_t VertexCount(const MeshType &amp;m)</div><div class="ttdoc">This function returns the number of selected vertices.</div><div class="ttdef"><b>Definition:</b> selection.h:315</div></div>
-<div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a254eae192061545f93e95c47ab4a9bd8"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a254eae192061545f93e95c47ab4a9bd8">vcg::tri::UpdateSelection::FaceFromQualityRange</a></div><div class="ttdeci">static size_t FaceFromQualityRange(MeshType &amp;m, float minq, float maxq, bool preserveSelection=false)</div><div class="ttdoc">Select the faces whose quality is in the specified closed interval.</div><div class="ttdef"><b>Definition:</b> selection.h:603</div></div>
+<div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a254eae192061545f93e95c47ab4a9bd8"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a254eae192061545f93e95c47ab4a9bd8">vcg::tri::UpdateSelection::FaceFromQualityRange</a></div><div class="ttdeci">static size_t FaceFromQualityRange(MeshType &amp;m, float minq, float maxq, bool preserveSelection=false)</div><div class="ttdoc">Select the faces whose quality is in the specified closed interval.</div><div class="ttdef"><b>Definition:</b> selection.h:636</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a2f1707e03c710c184f5ce2a6cc53534e"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a2f1707e03c710c184f5ce2a6cc53534e">vcg::tri::UpdateSelection::FaceOutOfRangeEdge</a></div><div class="ttdeci">static size_t FaceOutOfRangeEdge(MeshType &amp;m, ScalarType MinEdgeThr, ScalarType MaxEdgeThr=(std::numeric_limits&lt; ScalarType &gt;::max)(), bool preserveSelection=false)</div><div class="ttdoc">This function select the faces that have an edge outside the given range. You can skip the second par...</div><div class="ttdef"><b>Definition:</b> selection.h:547</div></div>
+<div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a354c89d6b97bb0af9f1426baa9d9b956"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a354c89d6b97bb0af9f1426baa9d9b956">vcg::tri::UpdateSelection::FacePolygonExpand</a></div><div class="ttdeci">static size_t FacePolygonExpand(MeshType &amp;m)</div><div class="ttdoc">This function expands the current face selection to whole polygons.</div><div class="ttdef"><b>Definition:</b> selection.h:612</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a43a3a138b03b48921b300dc8b5e95c0a"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a43a3a138b03b48921b300dc8b5e95c0a">vcg::tri::UpdateSelection::Clear</a></div><div class="ttdeci">static void Clear(MeshType &amp;m)</div><div class="ttdoc">This function clears the selection flag for all the elements of a mesh (vertices, edges,...</div><div class="ttdef"><b>Definition:</b> selection.h:271</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a4ccc78c7690ff5d9171f019b1600af91"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a4ccc78c7690ff5d9171f019b1600af91">vcg::tri::UpdateSelection::EdgeClear</a></div><div class="ttdeci">static size_t EdgeClear(MeshType &amp;m)</div><div class="ttdoc">This function clears the selection flag for all the edges.</div><div class="ttdef"><b>Definition:</b> selection.h:245</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a52bc269030ce95726abb0ef8e5b0f6d7"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a52bc269030ce95726abb0ef8e5b0f6d7">vcg::tri::UpdateSelection::VertexFromFaceStrict</a></div><div class="ttdeci">static size_t VertexFromFaceStrict(MeshType &amp;m, bool preserveSelection=false)</div><div class="ttdoc">Select ONLY the vertices that are touched ONLY by selected faces.</div><div class="ttdef"><b>Definition:</b> selection.h:431</div></div>
@@ -751,18 +775,18 @@ $(function() {
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a7eefea81e5ff8b1753a978dacb7f3a5b"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a7eefea81e5ff8b1753a978dacb7f3a5b">vcg::tri::UpdateSelection::TetraCount</a></div><div class="ttdeci">static size_t TetraCount(const MeshType &amp;m)</div><div class="ttdoc">This function returns the number of selected tetras.</div><div class="ttdef"><b>Definition:</b> selection.h:325</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a86b4f6e73d4bf479b7474234ae5aec9f"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a86b4f6e73d4bf479b7474234ae5aec9f">vcg::tri::UpdateSelection::VertexClear</a></div><div class="ttdeci">static size_t VertexClear(MeshType &amp;m)</div><div class="ttdoc">This function clear the selection flag for all the vertices.</div><div class="ttdef"><b>Definition:</b> selection.h:237</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_a9b025a601334bb6fca67172d292bd236"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#a9b025a601334bb6fca67172d292bd236">vcg::tri::UpdateSelection::TetraClear</a></div><div class="ttdeci">static size_t TetraClear(MeshType &amp;m)</div><div class="ttdoc">This function clears the selection flag for all the tetras.</div><div class="ttdef"><b>Definition:</b> selection.h:261</div></div>
-<div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_aa7f38a870b27a8b2f368555c329ab53a"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#aa7f38a870b27a8b2f368555c329ab53a">vcg::tri::UpdateSelection::VertexFromQualityRange</a></div><div class="ttdeci">static size_t VertexFromQualityRange(MeshType &amp;m, float minq, float maxq, bool preserveSelection=false)</div><div class="ttdoc">Select the vertices whose quality is in the specified closed interval.</div><div class="ttdef"><b>Definition:</b> selection.h:621</div></div>
+<div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_aa7f38a870b27a8b2f368555c329ab53a"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#aa7f38a870b27a8b2f368555c329ab53a">vcg::tri::UpdateSelection::VertexFromQualityRange</a></div><div class="ttdeci">static size_t VertexFromQualityRange(MeshType &amp;m, float minq, float maxq, bool preserveSelection=false)</div><div class="ttdoc">Select the vertices whose quality is in the specified closed interval.</div><div class="ttdef"><b>Definition:</b> selection.h:654</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_aabe77af6255c37651973b5c026c87aab"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#aabe77af6255c37651973b5c026c87aab">vcg::tri::UpdateSelection::FaceFromBorderFlag</a></div><div class="ttdeci">static size_t FaceFromBorderFlag(MeshType &amp;m, bool preserveSelection=false)</div><div class="ttdoc">This function select the faces that have an edge with the border flag set.</div><div class="ttdef"><b>Definition:</b> selection.h:525</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_aaccb65cf344e537b3ae98854ad262836"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#aaccb65cf344e537b3ae98854ad262836">vcg::tri::UpdateSelection::FaceCount</a></div><div class="ttdeci">static size_t FaceCount(const MeshType &amp;m)</div><div class="ttdoc">This function returns the number of selected faces.</div><div class="ttdef"><b>Definition:</b> selection.h:280</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_ab50107a33f399cb42639c326128ff784"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#ab50107a33f399cb42639c326128ff784">vcg::tri::UpdateSelection::EdgeAll</a></div><div class="ttdeci">static size_t EdgeAll(MeshType &amp;m)</div><div class="ttdoc">This function select all the edges.</div><div class="ttdef"><b>Definition:</b> selection.h:212</div></div>
-<div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_ac0f023ff0a4f8f9f759c45f829b8e688"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#ac0f023ff0a4f8f9f759c45f829b8e688">vcg::tri::UpdateSelection::VertexCornerBorder</a></div><div class="ttdeci">static size_t VertexCornerBorder(MeshType &amp;m, ScalarType angleRad, bool preserveSelection=false)</div><div class="ttdoc">Select the border vertices that form a corner along the border with an angle that is below a certain ...</div><div class="ttdef"><b>Definition:</b> selection.h:656</div></div>
+<div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_ac0f023ff0a4f8f9f759c45f829b8e688"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#ac0f023ff0a4f8f9f759c45f829b8e688">vcg::tri::UpdateSelection::VertexCornerBorder</a></div><div class="ttdeci">static size_t VertexCornerBorder(MeshType &amp;m, ScalarType angleRad, bool preserveSelection=false)</div><div class="ttdoc">Select the border vertices that form a corner along the border with an angle that is below a certain ...</div><div class="ttdef"><b>Definition:</b> selection.h:689</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_ad600073b921ef1dbbd372a12536f1f6c"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#ad600073b921ef1dbbd372a12536f1f6c">vcg::tri::UpdateSelection::FaceDilate</a></div><div class="ttdeci">static size_t FaceDilate(MeshType &amp;m)</div><div class="ttdoc">This function dilate the face selection by simply first selecting all the vertices touched by the fac...</div><div class="ttdef"><b>Definition:</b> selection.h:492</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_ad8cf9110e7ef5a74595b766e2a8b9dd0"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#ad8cf9110e7ef5a74595b766e2a8b9dd0">vcg::tri::UpdateSelection::VertexFromEdgeLoose</a></div><div class="ttdeci">static size_t VertexFromEdgeLoose(MeshType &amp;m, bool preserveSelection=false)</div><div class="ttdoc">Select all the vertices that are touched by at least a single selected edge.</div><div class="ttdef"><b>Definition:</b> selection.h:414</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_adf2791a7cbe998b29528276625c71a58"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#adf2791a7cbe998b29528276625c71a58">vcg::tri::UpdateSelection::FaceAll</a></div><div class="ttdeci">static size_t FaceAll(MeshType &amp;m)</div><div class="ttdoc">This function select all the faces.</div><div class="ttdef"><b>Definition:</b> selection.h:219</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_adf984b95fad49c1f8db79bb7f2dcfeb2"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#adf984b95fad49c1f8db79bb7f2dcfeb2">vcg::tri::UpdateSelection::VertexAll</a></div><div class="ttdeci">static size_t VertexAll(MeshType &amp;m)</div><div class="ttdoc">This function select all the vertices.</div><div class="ttdef"><b>Definition:</b> selection.h:204</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_ae1de0bd3e760c0e95c9a37e2c931ef37"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#ae1de0bd3e760c0e95c9a37e2c931ef37">vcg::tri::UpdateSelection::EdgeInvert</a></div><div class="ttdeci">static size_t EdgeInvert(MeshType &amp;m)</div><div class="ttdoc">This function inverts the selection flag for all the edges.</div><div class="ttdef"><b>Definition:</b> selection.h:351</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_ae63a7771617474822e18a60ca22bb437"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#ae63a7771617474822e18a60ca22bb437">vcg::tri::UpdateSelection::FaceClear</a></div><div class="ttdeci">static size_t FaceClear(MeshType &amp;m)</div><div class="ttdoc">This function clears the selection flag for all the faces.</div><div class="ttdef"><b>Definition:</b> selection.h:253</div></div>
-<div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_aec98aaeac158780f6fc9ed76412102a5"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#aec98aaeac158780f6fc9ed76412102a5">vcg::tri::UpdateSelection::VertexInBox</a></div><div class="ttdeci">static size_t VertexInBox(MeshType &amp;m, const Box3Type &amp;bb, bool preserveSelection=false)</div><div class="ttdoc">Select the vertices contained in the specified Box.</div><div class="ttdef"><b>Definition:</b> selection.h:639</div></div>
+<div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_aec98aaeac158780f6fc9ed76412102a5"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#aec98aaeac158780f6fc9ed76412102a5">vcg::tri::UpdateSelection::VertexInBox</a></div><div class="ttdeci">static size_t VertexInBox(MeshType &amp;m, const Box3Type &amp;bb, bool preserveSelection=false)</div><div class="ttdoc">Select the vertices contained in the specified Box.</div><div class="ttdef"><b>Definition:</b> selection.h:672</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_aef2d5abce9a8bf8efefcf01a8637e984"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#aef2d5abce9a8bf8efefcf01a8637e984">vcg::tri::UpdateSelection::FaceFromVertexLoose</a></div><div class="ttdeci">static size_t FaceFromVertexLoose(MeshType &amp;m, bool preserveSelection=false)</div><div class="ttdoc">Select all the faces with at least one selected vertex.</div><div class="ttdef"><b>Definition:</b> selection.h:471</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_af3b4adb380d894e198b9b47a03917e9f"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#af3b4adb380d894e198b9b47a03917e9f">vcg::tri::UpdateSelection::TetraInvert</a></div><div class="ttdeci">static size_t TetraInvert(MeshType &amp;m)</div><div class="ttdoc">This function inverts the selection flag for all the tetras.</div><div class="ttdef"><b>Definition:</b> selection.h:383</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateSelection_html_afb328b466264d00dac09631d2d016380"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateSelection.html#afb328b466264d00dac09631d2d016380">vcg::tri::UpdateSelection::FaceInvert</a></div><div class="ttdeci">static size_t FaceInvert(MeshType &amp;m)</div><div class="ttdoc">This function inverts the selection flag for all the faces.</div><div class="ttdef"><b>Definition:</b> selection.h:335</div></div>
@@ -778,7 +802,7 @@ $(function() {
 <!-- HTML footer for doxygen 1.9.6-->
 <!-- start footer part -->
 <hr class="footer"/><address class="footer"><small>
-Generated by&#160;<a href="https://www.doxygen.org/index.html">doxygen</a> 1.9.6 on Mon Nov 30 2026 22:44:39
+Generated by&#160;<a href="https://www.doxygen.org/index.html">doxygen</a> 1.9.6 on Tue Dec 1 2026 21:22:01
 </small></address>
 </body>
 </html>

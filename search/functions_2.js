@@ -29,7 +29,7 @@ var searchData=
   ['computepoissondiskradius_26',['ComputePoissonDiskRadius',['../classvcg_1_1tri_1_1SurfaceSampling.html#a781c0dfbc6de66ef0ae42ba99cdbc214',1,'vcg::tri::SurfaceSampling']]],
   ['cone_27',['Cone',['../namespacevcg_1_1tri.html#a33738011fea4d952fc1f9163724caca3',1,'vcg::tri']]],
   ['connectcrossings_28',['ConnectCrossings',['../classvcg_1_1tri_1_1CoM.html#adaad1b68f68a35e2c6bbe9d53f7d04c9',1,'vcg::tri::CoM']]],
-  ['countbitlargepolygons_29',['CountBitLargePolygons',['../classvcg_1_1tri_1_1Clean.html#a61d77b3d5e24c8f93ba8491b2c471ffa',1,'vcg::tri::Clean']]],
+  ['countbitlargepolygons_29',['CountBitLargePolygons',['../classvcg_1_1tri_1_1Clean.html#abc59bad615457dd50645f53fca5fb972',1,'vcg::tri::Clean']]],
   ['countbitpolygons_30',['CountBitPolygons',['../classvcg_1_1tri_1_1Clean.html#a9c6c2bc10401f88e7696d510520769fe',1,'vcg::tri::Clean']]],
   ['countbitquads_31',['CountBitQuads',['../classvcg_1_1tri_1_1Clean.html#a92777843f15815542e06407a9d8909e7',1,'vcg::tri::Clean']]],
   ['countbittris_32',['CountBitTris',['../classvcg_1_1tri_1_1Clean.html#ab4862a684b7b901240f501c4df9c4b52',1,'vcg::tri::Clean']]],

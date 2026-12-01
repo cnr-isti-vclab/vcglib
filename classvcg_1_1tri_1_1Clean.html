@@ -239,8 +239,8 @@ static bool&#160;</td><td class="memItemRight" valign="bottom"><b>IsBitPolygonal
 <tr class="separator:ab4862a684b7b901240f501c4df9c4b52"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a9c6c2bc10401f88e7696d510520769fe"><td class="memItemLeft" align="right" valign="top">static int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classvcg_1_1tri_1_1Clean.html#a9c6c2bc10401f88e7696d510520769fe">CountBitPolygons</a> (const MeshType &amp;m)</td></tr>
 <tr class="separator:a9c6c2bc10401f88e7696d510520769fe"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a61d77b3d5e24c8f93ba8491b2c471ffa"><td class="memItemLeft" align="right" valign="top">static int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classvcg_1_1tri_1_1Clean.html#a61d77b3d5e24c8f93ba8491b2c471ffa">CountBitLargePolygons</a> (const MeshType &amp;m)</td></tr>
-<tr class="separator:a61d77b3d5e24c8f93ba8491b2c471ffa"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:abc59bad615457dd50645f53fca5fb972"><td class="memItemLeft" align="right" valign="top">static int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classvcg_1_1tri_1_1Clean.html#abc59bad615457dd50645f53fca5fb972">CountBitLargePolygons</a> (const MeshType &amp;m, bool selectedOnly=false)</td></tr>
+<tr class="separator:abc59bad615457dd50645f53fca5fb972"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a61f42c7bd6eb068508a5df0586c400eb"><td class="memItemLeft" align="right" valign="top">static bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classvcg_1_1tri_1_1Clean.html#a61f42c7bd6eb068508a5df0586c400eb">HasConsistentPerFaceFauxFlag</a> (const MeshType &amp;m)</td></tr>
 <tr class="separator:a61f42c7bd6eb068508a5df0586c400eb"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a54ddd14ad64357f21f4c536c8466b2fd"><td class="memItemLeft" align="right" valign="top">static int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classvcg_1_1tri_1_1Clean.html#a54ddd14ad64357f21f4c536c8466b2fd">CountNonManifoldEdgeEE</a> (MeshType &amp;m, bool SelectFlag=false)</td></tr>
@@ -337,8 +337,8 @@ static std::pair&lt; int, int &gt;&#160;</td><td class="memItemRight" valign="bo
 <div class="textblock"><div class="compoundTemplParams">template&lt;class CleanMeshType&gt;<br />
 class vcg::tri::Clean&lt; CleanMeshType &gt;</div><p>Class of static functions to clean//restore meshs. </p>
 </div><h2 class="groupheader">Member Function Documentation</h2>
-<a id="a61d77b3d5e24c8f93ba8491b2c471ffa" name="a61d77b3d5e24c8f93ba8491b2c471ffa"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a61d77b3d5e24c8f93ba8491b2c471ffa">&#9670;&#160;</a></span>CountBitLargePolygons()</h2>
+<a id="abc59bad615457dd50645f53fca5fb972" name="abc59bad615457dd50645f53fca5fb972"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#abc59bad615457dd50645f53fca5fb972">&#9670;&#160;</a></span>CountBitLargePolygons()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -352,8 +352,18 @@ template&lt;class CleanMeshType &gt; </div>
           <td class="memname">static int <a class="el" href="classvcg_1_1tri_1_1Clean.html">vcg::tri::Clean</a>&lt; CleanMeshType &gt;::CountBitLargePolygons </td>
           <td>(</td>
           <td class="paramtype">const MeshType &amp;&#160;</td>
-          <td class="paramname"><em>m</em></td><td>)</td>
+          <td class="paramname"><em>m</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
           <td></td>
+          <td class="paramtype">bool&#160;</td>
+          <td class="paramname"><em>selectedOnly</em> = <code>false</code>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
         </tr>
       </table>
   </td>
@@ -362,7 +372,8 @@ template&lt;class CleanMeshType &gt; </div>
   </tr>
 </table>
 </div><div class="memdoc">
-<p>The number of polygonal faces is FN - EN_f (each faux edge hides exactly one triangular face or in other words a polygon of n edges has n-3 faux edges.) In the general case where a The number of polygonal faces is FN - EN_f + VN_f where: EN_f is the number of faux edges. VN_f is the number of faux vertices (e.g vertices completely surrounded by faux edges) as a intuitive proof think to a internal vertex that is collapsed onto a border of a polygon: it deletes 2 faces, 1 faux edges and 1 vertex so to keep the balance you have to add back the removed vertex. </p>
+<p>The number of polygonal faces is FN - EN_f (each faux edge hides exactly one triangular face or in other words a polygon of n edges has n-3 faux edges.) In the general case where a The number of polygonal faces is FN - EN_f + VN_f where: EN_f is the number of faux edges. VN_f is the number of faux vertices (e.g vertices completely surrounded by faux edges) as a intuitive proof think to a internal vertex that is collapsed onto a border of a polygon: it deletes 2 faces, 1 faux edges and 1 vertex so to keep the balance you have to add back the removed vertex.</p>
+<p>With selectedOnly, only the selected faces are counted, and the result is the number of selected polygons. It is exact when the selection takes polygons whole (see <a class="el" href="classvcg_1_1tri_1_1UpdateSelection.html#a354c89d6b97bb0af9f1426baa9d9b956" title="This function expands the current face selection to whole polygons.">UpdateSelection::FacePolygonExpand</a>); a polygon only partly selected may count as zero, one or more. </p>
 
 </div>
 </div>
@@ -1523,7 +1534,7 @@ template&lt;class CleanMeshType &gt; </div>
 <!-- HTML footer for doxygen 1.9.6-->
 <!-- start footer part -->
 <hr class="footer"/><address class="footer"><small>
-Generated by&#160;<a href="https://www.doxygen.org/index.html">doxygen</a> 1.9.6 on Mon Nov 30 2026 22:44:40
+Generated by&#160;<a href="https://www.doxygen.org/index.html">doxygen</a> 1.9.6 on Tue Dec 1 2026 21:22:01
 </small></address>
 </body>
 </html>
