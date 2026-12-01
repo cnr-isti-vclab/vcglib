@@ -1004,48 +1004,48 @@ public:
 	*	 VN_f is the number of faux vertices (e.g vertices completely surrounded by faux edges)
 	* as a intuitive proof think to a internal vertex that is collapsed onto a border of a polygon:
 	* it deletes 2 faces, 1 faux edges and 1 vertex so to keep the balance you have to add back the removed vertex.
+	*
+	* With selectedOnly, only the selected faces are counted, and the result is the number of
+	* selected polygons. It is exact when the selection takes polygons whole (see
+	* UpdateSelection::FacePolygonExpand); a polygon only partly selected may count as
+	* zero, one or more.
 	*/
-	static int CountBitLargePolygons(const MeshType &m)
+	static int CountBitLargePolygons(const MeshType &m, bool selectedOnly = false)
 	{
-		//note - using unordered_map to set visited vertices because
-		//the mesh is const (before, the function used vertex flags...).
-		//could be used std::vector<bool> if the vertex has the Index()
-		//member function...
-		std::unordered_map<ConstVertexPointer, bool> vertVisited;
-		for (ConstVertexIterator vi = m.vert.begin(); vi != m.vert.end(); ++vi)
-			if (!vi->IsD()) vertVisited[&(*vi)] = true;
+		const auto counted = [selectedOnly](const FaceType &f) { return !selectedOnly || f.IsS(); };
+		// Per vertex, by index: true unless it is referenced by a counted face and none of
+		// the counted faces around it has a real (non faux) edge on it.
+		std::vector<char> vertVisited(m.vert.size(), 1);
+		int countF = 0;
+		ForEachFace(m, [&](const FaceType &f) {
+			if (!counted(f)) return;
+			++countF;
+			for (int i = 0; i < 3; ++i)
+				vertVisited[tri::Index(m, f.cV(i))] = 0;
+		});
 
-		// First loop Clear all referenced vertices
-		for (ConstFaceIterator fi = m.face.begin(); fi != m.face.end(); ++fi)
-			if (!fi->IsD())
-				for(int i=0;i<3;++i){
-					vertVisited[fi->V(i)] = false;
-				}
-
-
-		// Second Loop, count (twice) faux edges and mark all vertices touched by non faux edges
-		// (e.g vertexes on the boundary of a polygon)
+		// Count (twice) the faux edges and mark the vertices touched by a real edge
+		// (e.g. the vertexes on the boundary of a polygon)
 		int countE = 0;
-		for (ConstFaceIterator fi = m.face.begin(); fi != m.face.end(); ++fi)
-			if (!fi->IsD())  {
-				for(int i=0;i<3;++i)
+		ForEachFace(m, [&](const FaceType &f) {
+			if (!counted(f)) return;
+			for (int i = 0; i < 3; ++i)
+			{
+				if (f.IsF(i))
+					countE++;
+				else
 				{
-					if (fi->IsF(i))
-						countE++;
-					else
-					{
-						vertVisited[fi->V0(i)] = true;
-						vertVisited[fi->V1(i)] = true;
-					}
+					vertVisited[tri::Index(m, f.cV0(i))] = 1;
+					vertVisited[tri::Index(m, f.cV1(i))] = 1;
 				}
 			}
-		// Third Loop, count the number of referenced vertexes that are completely surrounded by faux edges.
-
+		});
+		// Count the referenced vertexes that are completely surrounded by faux edges.
 		int countV = 0;
-		for (ConstVertexIterator vi = m.vert.begin(); vi != m.vert.end(); ++vi)
-			if (!vi->IsD() && !(vertVisited[&(*vi)])) countV++;
+		for (size_t i = 0; i < vertVisited.size(); ++i)
+			if (!m.vert[i].IsD() && !vertVisited[i]) countV++;
 
-		return m.fn - countE/2 + countV ;
+		return countF - countE/2 + countV ;
 	}
 
 

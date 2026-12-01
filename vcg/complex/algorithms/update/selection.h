@@ -599,6 +599,39 @@ static size_t FaceConnectedFF(MeshType &m)
   }
   return selCnt;
 }
+/// \brief This function expands the current face selection to whole polygons.
+///
+/// A polygonal mesh stored as triangles marks the internal diagonals of each polygon as
+/// faux edges (\c IsF). A selection computed per triangle (by quality, by a screen region,
+/// by dilation...) can then take part of a polygon, half of a quad say, which no longer
+/// describes any face of the polygonal mesh. This selects every face joined to a selected
+/// face through a chain of faux edges, so each polygon ends up wholly in or wholly out.
+/// To shrink instead (drop every polygon that is not wholly selected), invert the
+/// selection, expand it and invert it back.
+/// Requires valid FF adjacency. It returns the number of faces it added.
+static size_t FacePolygonExpand(MeshType &m)
+{
+  RequireFFAdjacency(m);
+  std::vector<FacePointer> stack;
+  ForEachFace(m, [&](FaceType &f){
+    if(f.IsS()) stack.push_back(&f);
+  });
+  size_t selCnt=0;
+  while(!stack.empty())
+  {
+    FacePointer fp = stack.back();
+    stack.pop_back();
+    for(int i=0;i<fp->VN();++i)
+      if(fp->IsF(i) && !face::IsBorder(*fp,i) && !fp->FFp(i)->IsS())
+      {
+        fp->FFp(i)->SetS();
+        ++selCnt;
+        stack.push_back(fp->FFp(i));
+      }
+  }
+  return selCnt;
+}
+
 /// \brief Select the faces whose quality is in the specified closed interval.
 static size_t FaceFromQualityRange(MeshType &m,float minq, float maxq, bool preserveSelection=false)
 {
