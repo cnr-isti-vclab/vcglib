@@ -46,6 +46,9 @@
     NOTE: THIS IS NOT A FILE FORMAT. IT IS ONLY USEFUL FOR DUMPING MESH IMAGES FOR DEBUG PURPOSE.
     Example of use: say you are running a time consuming mesh processing and you want to save intermediate
     state, but no file format support all the attributes you need in your vertex/face type.
+    NOTE3: IT TRUSTS ITS FILE. Vertices, faces and their pointers are read back as raw memory and
+    nothing is validated, so only open files written by the same program on the same machine,
+    never one from a user or the network.
     NOTE2: At the present if you add members to your TriMesh these will NOT be saved. More precisely, this file and
     import_vmi must be updated to reflect changes in vcg/complex/trimesh/base.h
 

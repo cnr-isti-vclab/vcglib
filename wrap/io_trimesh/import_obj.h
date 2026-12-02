@@ -167,7 +167,7 @@ public:
       /* 11 */ "Vertex statement with fewer than 3 coords",
       /* 12 */ "Texture coords statement with fewer than 2 coords",
       /* 13 */ "Vertex normal statement with fewer than 3 coords",
-      /* 14 */ "Bad vertex index in face",
+      /* 14 */ "Bad vertex index in a face or an edge",
       /* 15 */ "Bad texture coords index in face",
       /* 16 */ "Bad vertex normal index in face",
       /* 17 */ "Quad faces with number of corners different from 4",
@@ -369,8 +369,15 @@ public:
             continue;
           }
           
+          // Checked as a face's indices are (GoodObjIndex): they come from the file, and are
+          // turned into vertex pointers once every vertex is read.
           ObjEdge e = { (atoi(tokens[1].c_str()) - 1),
                         (atoi(tokens[2].c_str()) - 1) };
+          if (!GoodObjIndex(e.v0, numVertices) || !GoodObjIndex(e.v1, numVertices))
+          {
+            stream.close();
+            return E_BAD_VERT_INDEX;
+          }
           ev.push_back(e);
           
           numEdges++;
@@ -651,9 +658,6 @@ public:
       for(int i=0; i<numEdges; ++i)
       {
         ObjEdge &  e    = ev[i];
-        assert(e.v0 >= 0 && size_t(e.v0) < m.vert.size() &&
-               e.v1 >= 0 && size_t(e.v1) < m.vert.size());
-        // TODO add proper handling of bad indices
         m.edge[i].V(0) = &(m.vert[e.v0]);
         m.edge[i].V(1) = &(m.vert[e.v1]);
       }
