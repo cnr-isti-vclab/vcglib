@@ -25,6 +25,7 @@
 #define __VCGLIB_IMPORT_PTX
 
 #include <stdio.h>
+#include <limits>
 #include <wrap/callback.h>
 #include <vcg/complex/algorithms/clean.h>
 #include <vcg/complex/algorithms/update/normal.h>
@@ -111,6 +112,17 @@ public:
     else return ptx_error_msg[error];
   };
 
+  /// read the size of a range map, refusing one whose sample count does not fit an int.
+  /// The grid is indexed with int arithmetic (row + col*rownum) and gets up to
+  /// 2*(row-1)*(col-1) triangles, so a size from the file whose product overflows would
+  /// allocate a small mesh and then index far past it.
+  static bool ReadSize(FILE* fp, int &colnum, int &rownum)
+  {
+    if(fscanf(fp,"%i\n",&colnum)!=1 || fscanf(fp,"%i\n",&rownum)!=1) return false;
+    if ( ( colnum <=0 ) || ( rownum <=0 ) ) return false;
+    return (long long)colnum * rownum <= std::numeric_limits<int>::max()/2;
+  }
+
   /// skip ONE range map inside the ptx file, starting from current position
   /// returns true if skipped, false if failed/eof
   static bool skipmesh(FILE* fp, CallBackPos *cb=NULL)
@@ -123,18 +135,15 @@ public:
     if(feof(fp))	return false;
 
     // getting mesh size;
-    fscanf(fp,"%i\n",&colnum);
-    fscanf(fp,"%i\n",&rownum);
-
-    if ( ( colnum <=0 ) || ( rownum <=0 ) ) return false;
+    if(!ReadSize(fp,colnum,rownum)) return false;
     if(feof(fp))	return false;
 
     // have to skip (col * row) lines plus 8 lines for the header
     skiplines = (colnum * rownum) + 8;
     for(int ii=0; ii<skiplines; ii++)
     {
-      fread(&linebuf,1,1,fp);
-      while(linebuf != '\n')  fread(&linebuf,1,1,fp);
+      do { if(fread(&linebuf,1,1,fp)!=1) return false; }
+      while(linebuf != '\n');
     }
 
     if(cb) cb( 100, "Skipped preamble");
@@ -146,18 +155,19 @@ public:
   {
     FILE *fp;
     fp = fopen(filename, "rb");
-    if(fp == NULL) return false;
+    if(fp == NULL) return 1;
     m.Clear();
     m.vn=0;
     m.fn=0;
 
     // if not exporting first one, skip meshes until desired one
-    if (importparams.meshnum>0)
-      for (int i=0; i!=importparams.meshnum; ++i)
-        if(!skipmesh(fp, cb))
-          return 1;
+    bool ok = true;
+    for (int i=0; ok && i<importparams.meshnum; ++i)
+      ok = skipmesh(fp, cb);
 
-    if (!readPTX( m, fp, importparams, cb))
+    ok = ok && readPTX( m, fp, importparams, cb);
+    fclose(fp);
+    if (!ok)
     {
       m.Clear();
       return 1;
@@ -184,10 +194,7 @@ public:
     if (importparams.pointsonly) total = 100;
     char linebuf[1024];
 
-    fscanf(fp,"%i\n",&colnum);
-    fscanf(fp,"%i\n",&rownum);
-
-    if ( ( colnum <=0 ) || ( rownum <=0 ) ) return false;
+    if(!ReadSize(fp,colnum,rownum)) return false;
     // initial 4 lines
 	if (!fscanf(fp, "%lf %lf %lf\n", &xx, &yy, &zz)) return false; // scanner registered position
 	if (!fscanf(fp, "%lf %lf %lf\n", &xx, &yy, &zz)) return false; // scanner registered axis 'X'
@@ -207,7 +214,7 @@ public:
     // read the entire first line and then count the spaces. it's rude but it works :)
     int ii=0;
     fread(&(linebuf[ii++]),1,1,fp);
-    while(linebuf[ii-1] != '\n')  if ( fread(&(linebuf[ii++]),1,1,fp)==0 ) return false;
+    while(linebuf[ii-1] != '\n')  if ( ii==int(sizeof(linebuf)) || fread(&(linebuf[ii++]),1,1,fp)==0 ) return false;
     linebuf[ii-1] = '\0'; // terminate the string
     numtokens=1;
     for(ii=0; ii<(int)strlen(linebuf); ii++) if(linebuf[ii] == ' ') numtokens++;
