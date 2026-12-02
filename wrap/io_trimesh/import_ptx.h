@@ -234,12 +234,10 @@ public:
     // parse the first line....
     if(hascolor)
     {
-      printf("\n hascolor ");
       sscanf(linebuf,"%lf %lf %lf %f %f %f %f", &xx, &yy, &zz, &rf, &rr, &gg, &bb);
     }
     else
     {
-      printf("\n no color ");
       sscanf(linebuf,"%lf %lf %lf %f", &xx, &yy, &zz, &rf);
     }
 
@@ -273,11 +271,10 @@ public:
     {
       if(cb && (ii%100)==0) cb((ii*total)/vn, "Vertex Loading");
 
-      // read the stream
-      if(hascolor)
-        fscanf(fp,"%lf %lf %lf %f %f %f %f", &xx, &yy, &zz, &rf, &rr, &gg, &bb);
-      else
-        fscanf(fp,"%lf %lf %lf %f", &xx, &yy, &zz, &rf);
+      // read the stream; a scan shorter than its size is refused, not padded with the last point
+      if(hascolor ? fscanf(fp,"%lf %lf %lf %f %f %f %f", &xx, &yy, &zz, &rf, &rr, &gg, &bb)!=7
+                  : fscanf(fp,"%lf %lf %lf %f", &xx, &yy, &zz, &rf)!=4)
+        return false;
 
       // add the point
       (*vi).P()[0]=xx;
@@ -340,7 +337,6 @@ public:
           fi++;
         }
     }
-    printf("Loaded %i vert\n",m.vn);
 
     // remove unsampled points
     if(importparams.pointcull)
@@ -364,7 +360,6 @@ public:
     }
 
     float limitCos = cos( math::ToRad(importparams.angle) );
-    printf("Loaded %i vert\n",m.vn);
     if(importparams.pointsonly)
     { // Compute Normals and radius for points
       // Compute the four edges around each point
