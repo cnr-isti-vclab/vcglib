@@ -93,6 +93,8 @@ enum PlyError {
 	E_BADCAST,				// 12
 		//saving error
 	E_STREAMERROR,          // 13
+		// Errors of Read(..)
+	E_BADVALUE,             // 14: a value that cannot be stored, such as a list longer than its destination
 	E_MAXPLYERRORS
 };
 
@@ -128,7 +130,8 @@ public:
 		 int stotype2,
 		 int memtype2,
 		 size_t offset2,
-		 int format) :
+		 int format,
+		 size_t listcapacity = 0) :
 			elemname(elemname),
 			propname(propname),
 			stotype1(stotype1),
@@ -139,7 +142,8 @@ public:
 			stotype2(stotype2),
 			memtype2(memtype2),
 			offset2(offset2),
-			format(format)
+			format(format),
+			listcapacity(listcapacity)
 	{
 	}
 	std::string elemname; // name of the element (e.g. vertex)
@@ -154,6 +158,10 @@ public:
 	size_t offset2 = 0; // Offset valore memoria
 
 	int format = -1; // duplicazione del formato
+	// For a list read into memory the caller provides (alloclist false): how many elements that
+	// memory holds. The count of each list comes from the file, so a longer one is refused
+	// before anything is written; AddToRead refuses such a list declared without a capacity.
+	size_t listcapacity = 0;
 	
 	size_t stotypesize() const; // per sapere quanto e'grande un dato descrittore sul file
 	size_t memtypesize() const; // per sapere quanto e'grande un dato descrittore in memoria
@@ -247,7 +255,8 @@ public:
 		int alloclist,
 		int stotype2,
 		int memtype2,
-		size_t offset2
+		size_t offset2,
+		size_t listcapacity = 0
 	);	// Vedi struttura PropDescriptor
 
 	PlyProperty * FindProp( const char * name );
@@ -292,14 +301,15 @@ public:
 		int alloclist,
 		int stotype2,
 		int memtype2,
-		size_t offset2
+		size_t offset2,
+		size_t listcapacity = 0
 	);
 		// Come sopra ma con descrittore
 	inline int AddToRead( const PropDescriptor & p )
 	{
 		return AddToRead(p.elemname.c_str(),p.propname.c_str(),p.stotype1,
 			p.memtype1,p.offset1,p.islist,p.alloclist,p.stotype2,
-			p.memtype2,p.offset2
+			p.memtype2,p.offset2,p.listcapacity
 		);
 	}
 	

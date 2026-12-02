@@ -80,16 +80,16 @@ public:
 enum Error
 {
 	// Funzioni superiori
-	E_NO_VERTEX       = ply::E_MAXPLYERRORS+1,       // 15
-	E_NO_FACE         = ply::E_MAXPLYERRORS+2,       // 16
-	E_SHORTFILE       = ply::E_MAXPLYERRORS+3,       // 17
-	E_NO_3VERTINFACE  = ply::E_MAXPLYERRORS+4,       // 18
-	E_BAD_VERT_INDEX  = ply::E_MAXPLYERRORS+5,       // 19
-	E_NO_6TCOORD      = ply::E_MAXPLYERRORS+6,		 // 20
-	E_DIFFER_COLORS   = ply::E_MAXPLYERRORS+7,	     // 21
-	E_BAD_VERT_INDEX_EDGE  = ply::E_MAXPLYERRORS+8,  // 22
-	E_INVALID_POLYGON = ply::E_MAXPLYERRORS+9,       // 23
-	E_MAXPLYINFOERRORS= ply::E_MAXPLYERRORS+10       // 24
+	E_NO_VERTEX       = ply::E_MAXPLYERRORS+1,       // 16
+	E_NO_FACE         = ply::E_MAXPLYERRORS+2,       // 17
+	E_SHORTFILE       = ply::E_MAXPLYERRORS+3,       // 18
+	E_NO_3VERTINFACE  = ply::E_MAXPLYERRORS+4,       // 19
+	E_BAD_VERT_INDEX  = ply::E_MAXPLYERRORS+5,       // 20
+	E_NO_6TCOORD      = ply::E_MAXPLYERRORS+6,		 // 21
+	E_DIFFER_COLORS   = ply::E_MAXPLYERRORS+7,	     // 22
+	E_BAD_VERT_INDEX_EDGE  = ply::E_MAXPLYERRORS+8,  // 23
+	E_INVALID_POLYGON = ply::E_MAXPLYERRORS+9,       // 24
+	E_MAXPLYINFOERRORS= ply::E_MAXPLYERRORS+10       // 25
 };
   
   /**

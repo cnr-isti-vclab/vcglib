@@ -591,6 +591,18 @@ static inline void StoreInt( void * mem, const int tm, const int val )
 	}
 }
 
+	// Stores the count of a list just read, after checking it: the count comes from the file,
+	// and the callbacks write that many elements, into the caller's memory when the list is
+	// not allocated (listcapacity elements). A negative count, or one larger than that, is
+	// refused before anything is written.
+static inline bool StoreListCount( void * mem, const PropDescriptor * d, const int n )
+{
+	if( n<0 || (!d->alloclist && size_t(n)>d->listcapacity) )
+		return false;
+	StoreInt( ((char *)mem)+d->offset2, d->memtype2, n );
+	return true;
+}
+
 	// Salta un valore nel file
 
 static inline int SkipScalarA( XFILE * fp, const int tf )
@@ -924,7 +936,8 @@ int PlyElement::AddToRead(
 		int alloclist,
 		int stotype2,
 		int memtype2,
-		size_t offset2
+		size_t offset2,
+		size_t listcapacity
 	)	// Vedi struttura PropDescriptor
 {
 	assert(propname);
@@ -959,6 +972,12 @@ int PlyElement::AddToRead(
 		return E_BADCAST;
 	}
 
+	// A list read into the caller's memory must say how much it holds (PropDescriptor)
+	if( islist && !alloclist && listcapacity==0 )
+	{
+		return E_BADTYPE;
+	}
+
 	p->bestored = 1;
 		
 	p->desc.stotype1	= stotype1;
@@ -969,6 +988,7 @@ int PlyElement::AddToRead(
 	p->desc.stotype2	= stotype2;
 	p->desc.memtype2	= memtype2;
 	p->desc.offset2		= offset2;
+	p->desc.listcapacity = listcapacity;
 
 	
 	return E_NOERROR;
@@ -1360,7 +1380,8 @@ int PlyFile::AddToRead(
 		int alloclist,
 		int stotype2,
 		int memtype2,
-		size_t offset2
+		size_t offset2,
+		size_t listcapacity
 	)	// Vedi struttura PropDescriptor
 {
 	assert(elemname);
@@ -1372,7 +1393,7 @@ int PlyFile::AddToRead(
 	}
 
 	int r = e->AddToRead(propname,stotype1,memtype1,offset1,islist,
-				alloclist,stotype2,memtype2,offset2 );
+				alloclist,stotype2,memtype2,offset2,listcapacity );
 
 	if(r==E_NOERROR)
 		return 0;
@@ -1968,7 +1989,7 @@ static bool cb_read_list_ascii( GZFILE fp, void * mem, PropDescriptor * d )
 		// Lettura con memorizzazione
 	char * store;
 
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, n);
+	if( !StoreListCount(mem,d,n) ) return false;
 		// Determinazione memoria vettore
 	if(d->alloclist)
 	{
@@ -2001,7 +2022,7 @@ static bool cb_read_list_chch( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(char));
@@ -2021,7 +2042,7 @@ static bool cb_read_list_chsh( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(short));
@@ -2045,7 +2066,7 @@ static bool cb_read_list_chin( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(int));
@@ -2069,7 +2090,7 @@ static bool cb_read_list_chuc( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(uchar));
@@ -2093,7 +2114,7 @@ static bool cb_read_list_chus( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(ushort));
@@ -2117,7 +2138,7 @@ static bool cb_read_list_chui( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(uint));
@@ -2141,7 +2162,7 @@ static bool cb_read_list_chfl( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(float));
@@ -2165,7 +2186,7 @@ static bool cb_read_list_chdo( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(double));
@@ -2191,7 +2212,7 @@ static bool cb_read_list_shch( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(char));
@@ -2214,7 +2235,7 @@ static bool cb_read_list_shsh( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(short));
@@ -2237,7 +2258,7 @@ static bool cb_read_list_shin( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(int));
@@ -2260,7 +2281,7 @@ static bool cb_read_list_shuc( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(uchar));
@@ -2283,7 +2304,7 @@ static bool cb_read_list_shus( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(ushort));
@@ -2306,7 +2327,7 @@ static bool cb_read_list_shui( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(uint));
@@ -2329,7 +2350,7 @@ static bool cb_read_list_shfl( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(float));
@@ -2352,7 +2373,7 @@ static bool cb_read_list_shdo( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(double));
@@ -2378,7 +2399,7 @@ static bool cb_read_list_inch( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(char));
@@ -2401,7 +2422,7 @@ static bool cb_read_list_insh( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(short));
@@ -2434,7 +2455,7 @@ static bool cb_read_list_inin( GZFILE fp, void * mem, PropDescriptor * d )
 	default: assert(0); break;
 	}
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(int));
@@ -2456,7 +2477,7 @@ static bool cb_read_list_inuc( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(uchar));
@@ -2479,7 +2500,7 @@ static bool cb_read_list_inus( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(ushort));
@@ -2502,7 +2523,7 @@ static bool cb_read_list_inui( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(uint));
@@ -2525,7 +2546,7 @@ static bool cb_read_list_infl( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(float));
@@ -2548,7 +2569,7 @@ static bool cb_read_list_indo( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(double));
@@ -2573,7 +2594,7 @@ static bool cb_read_list_ucch( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(char));
@@ -2596,7 +2617,7 @@ static bool cb_read_list_ucsh( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(short));
@@ -2619,7 +2640,7 @@ static bool cb_read_list_ucin( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(int));
@@ -2642,7 +2663,7 @@ static bool cb_read_list_ucuc( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(uchar));
@@ -2665,7 +2686,7 @@ static bool cb_read_list_ucus( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(ushort));
@@ -2688,7 +2709,7 @@ static bool cb_read_list_ucui( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(uint));
@@ -2711,7 +2732,7 @@ static bool cb_read_list_ucfl( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(float));
@@ -2734,7 +2755,7 @@ static bool cb_read_list_ucdo( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(double));
@@ -2760,7 +2781,7 @@ static bool cb_read_list_usch( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(char));
@@ -2783,7 +2804,7 @@ static bool cb_read_list_ussh( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(short));
@@ -2806,7 +2827,7 @@ static bool cb_read_list_usin( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(int));
@@ -2829,7 +2850,7 @@ static bool cb_read_list_usuc( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(uchar));
@@ -2852,7 +2873,7 @@ static bool cb_read_list_usus( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(ushort));
@@ -2875,7 +2896,7 @@ static bool cb_read_list_usui( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(uint));
@@ -2898,7 +2919,7 @@ static bool cb_read_list_usfl( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(float));
@@ -2921,7 +2942,7 @@ static bool cb_read_list_usdo( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(double));
@@ -2947,7 +2968,7 @@ static bool cb_read_list_uich( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(char));
@@ -2970,7 +2991,7 @@ static bool cb_read_list_uish( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(short));
@@ -2993,7 +3014,7 @@ static bool cb_read_list_uiin( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(int));
@@ -3016,7 +3037,7 @@ static bool cb_read_list_uiuc( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(uchar));
@@ -3039,7 +3060,7 @@ static bool cb_read_list_uius( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(ushort));
@@ -3062,7 +3083,7 @@ static bool cb_read_list_uiui( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(uint));
@@ -3085,7 +3106,7 @@ static bool cb_read_list_uifl( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(float));
@@ -3108,7 +3129,7 @@ static bool cb_read_list_uido( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(double));
@@ -3133,7 +3154,7 @@ static bool cb_read_list_flfl( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(float));
@@ -3156,7 +3177,7 @@ static bool cb_read_list_fldo( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(double));
@@ -3179,7 +3200,7 @@ static bool cb_read_list_dofl( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(float));
@@ -3202,7 +3223,7 @@ static bool cb_read_list_dodo( GZFILE fp, void * mem, PropDescriptor * d )
 	uchar n,i;
 	if( pb_fread(&n,1,1,fp)==0 ) return false;
 	char * store;
-	StoreInt( ((char *)mem)+d->offset2, d->memtype2, int(n));
+	if( !StoreListCount(mem,d,int(n)) ) return false;
 	if(d->alloclist)
 	{
 		store = (char *)calloc(n,sizeof(double));
@@ -3676,7 +3697,13 @@ int PlyFile::Read( void * mem )
 
 	for(i=cure->props.begin();i!=cure->props.end();++i)
 	{
-		if( ! i->cb(gzfp,mem,&(i->desc)) ) return -1;
+		// A callback fails on a short file, or on a value it cannot store: a list longer than
+		// its destination, a negative count, text that is not a number.
+		if( ! i->cb(gzfp,mem,&(i->desc)) )
+		{
+			error = feof(gzfp) ? E_UNESPECTEDEOF : E_BADVALUE;
+			return -1;
+		}
 		/*
 		int r = ReadCB(gzfp,i,mem,format);
 		if(!r)

@@ -24,6 +24,7 @@
 #define __VCGLIB_IMPORTERPLY
 
 #include <stddef.h>
+#include <type_traits>
 #include<wrap/callback.h>
 #include<wrap/ply/plylib.h>
 #include<wrap/io_trimesh/io_mask.h>
@@ -77,13 +78,14 @@ public:
 	template<class S>
 	struct LoadPly_FaceAux
 	{
+		// The list counts are stored in an unsigned char: every list below has room for the
+		// largest, and the descriptors (FaceDesc) give the reader each one's size, so that a
+		// longer list in the file is refused. The per-corner arity is validated after parsing.
 		unsigned char size;
-		int v[512];
+		int v[255];
 		int flags;
 		S n[3];
 		S q;
-		// The list counts stored below are uchar. Keep room for every value the
-		// reader can accept, then validate the per-corner arity after parsing.
 		float texcoord[255];
 		unsigned char ntexcoord;
 		int texcoordind;
@@ -223,14 +225,18 @@ public:
 #define _FACEDESC_LAST_  29
 	static const  PropDescriptor &FaceDesc(int i)
 	{
+		typedef LoadPly_FaceAux<ScalarType> FA;
+		const size_t vn = std::extent<decltype(FA::v)>::value;
+		const size_t tn = std::extent<decltype(FA::texcoord)>::value;
+		const size_t cn = std::extent<decltype(FA::colors)>::value;
 		static const 	PropDescriptor qf[_FACEDESC_LAST_]=
 		{
 		    /*      	                           on file       on memory                                                on file       on memory */
-		    /*  0 */	{"face", "vertex_indices", ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_UCHAR, ply::T_UCHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
+		    /*  0 */	{"face", "vertex_indices", ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_UCHAR, ply::T_UCHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
 		    /*  1 */	{"face", "flags",          ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,flags),       0,0,0,0,0  ,0},
 		    /*  2 */	{"face", "quality",        ply::T_FLOAT, PlyType<ScalarType>(), offsetof(LoadPly_FaceAux<ScalarType>,q),           0,0,0,0,0  ,0},
-		    /*  3 */	{"face", "texcoord",       ply::T_FLOAT, ply::T_FLOAT, offsetof(LoadPly_FaceAux<ScalarType>,texcoord),    1,0,ply::T_UCHAR, ply::T_UCHAR,offsetof(LoadPly_FaceAux<ScalarType>,ntexcoord) ,0},
-		    /*  4 */	{"face", "color",          ply::T_FLOAT, ply::T_FLOAT, offsetof(LoadPly_FaceAux<ScalarType>,colors),      1,0,ply::T_UCHAR, ply::T_UCHAR,offsetof(LoadPly_FaceAux<ScalarType>,ncolors)   ,0},
+		    /*  3 */	{"face", "texcoord",       ply::T_FLOAT, ply::T_FLOAT, offsetof(LoadPly_FaceAux<ScalarType>,texcoord),    1,0,ply::T_UCHAR, ply::T_UCHAR,offsetof(LoadPly_FaceAux<ScalarType>,ntexcoord) ,0,tn},
+		    /*  4 */	{"face", "color",          ply::T_FLOAT, ply::T_FLOAT, offsetof(LoadPly_FaceAux<ScalarType>,colors),      1,0,ply::T_UCHAR, ply::T_UCHAR,offsetof(LoadPly_FaceAux<ScalarType>,ncolors)   ,0,cn},
 		    /*  5 */	{"face", "texnumber",      ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,texcoordind), 0,0,0,0,0  ,0},
 		    /*  6 */	{"face", "red"  ,          ply::T_UCHAR, ply::T_UCHAR, offsetof(LoadPly_FaceAux<ScalarType>,r),           0,0,0,0,0  ,0},
 		    /*  7 */	{"face", "green",          ply::T_UCHAR, ply::T_UCHAR, offsetof(LoadPly_FaceAux<ScalarType>,g),           0,0,0,0,0  ,0},
@@ -239,19 +245,19 @@ public:
 		    /* 10 */	{"face", "nx",             ply::T_FLOAT, PlyType<ScalarType>(),offsetof(LoadPly_FaceAux<ScalarType>,n)                       ,0,0,0,0,0  ,0},
 		    /* 11 */	{"face", "ny",             ply::T_FLOAT, PlyType<ScalarType>(),offsetof(LoadPly_FaceAux<ScalarType>,n) + 1*sizeof(ScalarType),0,0,0,0,0  ,0},
 		    /* 12 */	{"face", "nz",             ply::T_FLOAT, PlyType<ScalarType>(),offsetof(LoadPly_FaceAux<ScalarType>,n) + 2*sizeof(ScalarType),0,0,0,0,0  ,0},
-		    /* 13 */	{"face", "vertex_index",   ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_UCHAR, ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
-		    /* 14 */	{"face", "vertex_index",   ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_CHAR,  ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
-		    /* 15 */	{"face", "vertex_index",   ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_INT,   ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
+		    /* 13 */	{"face", "vertex_index",   ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_UCHAR, ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
+		    /* 14 */	{"face", "vertex_index",   ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_CHAR,  ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
+		    /* 15 */	{"face", "vertex_index",   ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_INT,   ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
 
-		    /* 16 */	{"face", "vertex_indices", ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_CHAR,  ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
-		    /* 17 */	{"face", "vertex_indices", ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_INT,   ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
-		    /* 18 */	{"face", "vertex_indices", ply::T_UINT,  ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_UCHAR, ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
-		    /* 19 */	{"face", "vertex_indices", ply::T_UINT,  ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_CHAR,  ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
-		    /* 20 */	{"face", "vertex_indices", ply::T_UINT,  ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_INT,   ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
-		    /* 21 */	{"face", "vertex_indices", ply::T_UINT,  ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_USHORT,ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
-		    /* 22 */	{"face", "vertex_indices", ply::T_SHORT, ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_CHAR,  ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
-		    /* 23 */	{"face", "vertex_indices", ply::T_SHORT, ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_UCHAR, ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
-		    /* 24 */	{"face", "vertex_indices", ply::T_SHORT, ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_INT,   ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0},
+		    /* 16 */	{"face", "vertex_indices", ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_CHAR,  ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
+		    /* 17 */	{"face", "vertex_indices", ply::T_INT,   ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_INT,   ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
+		    /* 18 */	{"face", "vertex_indices", ply::T_UINT,  ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_UCHAR, ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
+		    /* 19 */	{"face", "vertex_indices", ply::T_UINT,  ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_CHAR,  ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
+		    /* 20 */	{"face", "vertex_indices", ply::T_UINT,  ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_INT,   ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
+		    /* 21 */	{"face", "vertex_indices", ply::T_UINT,  ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_USHORT,ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
+		    /* 22 */	{"face", "vertex_indices", ply::T_SHORT, ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_CHAR,  ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
+		    /* 23 */	{"face", "vertex_indices", ply::T_SHORT, ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_UCHAR, ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
+		    /* 24 */	{"face", "vertex_indices", ply::T_SHORT, ply::T_INT,   offsetof(LoadPly_FaceAux<ScalarType>,v),           1,0,ply::T_INT,   ply::T_CHAR,offsetof(LoadPly_FaceAux<ScalarType>,size)   ,0,vn},
 		    // DOUBLE
 		    /* 25 */	{"face", "quality",    ply::T_DOUBLE, PlyType<ScalarType>(),   offsetof(LoadPly_FaceAux<ScalarType>,q),               0,0,0,0,0  ,0},
 		    /* 26 */	{"face", "nx",             ply::T_DOUBLE, PlyType<ScalarType>(),offsetof(LoadPly_FaceAux<ScalarType>,n)                       ,0,0,0,0,0  ,0},
@@ -301,7 +307,8 @@ public:
 	static const  PropDescriptor &RangeDesc(int i)
 	{
 		static const PropDescriptor range_props[1] = {
-		    {"range_grid","vertex_indices", ply::T_INT, ply::T_INT, offsetof(LoadPly_RangeGridAux,pts), 1, 0, ply::T_UCHAR, ply::T_UCHAR, offsetof(LoadPly_RangeGridAux,num_pts),0},
+		    {"range_grid","vertex_indices", ply::T_INT, ply::T_INT, offsetof(LoadPly_RangeGridAux,pts), 1, 0, ply::T_UCHAR, ply::T_UCHAR, offsetof(LoadPly_RangeGridAux,num_pts),0,
+		     std::extent<decltype(LoadPly_RangeGridAux::pts)>::value},
 		};
 		return range_props[i];
 	}
@@ -337,6 +344,12 @@ public:
 		};
 		return cad[i];
 	}
+	// The status for a failed PlyFile::Read: the end of the file, or a value it could not store
+	static int ReadFailure(const vcg::ply::PlyFile &pf)
+	{
+		return pf.GetError()==vcg::ply::E_BADVALUE ? int(vcg::ply::E_BADVALUE) : int(PlyInfo::E_SHORTFILE);
+	}
+
 	/// Standard call for knowing the meaning of an error code
 	static const char *ErrorMsg(int error)
 	{
@@ -361,6 +374,7 @@ public:
 			ply_error_msg[PlyInfo::E_NO_VERTEX      ]="No vertex field found";
 			ply_error_msg[PlyInfo::E_NO_FACE        ]="No face field found";
 			ply_error_msg[PlyInfo::E_SHORTFILE      ]="Unexpected EOF";
+			ply_error_msg[ply::E_BADVALUE           ]="A value that cannot be read, such as a list longer than allowed";
 			ply_error_msg[PlyInfo::E_NO_3VERTINFACE ]="Face with more than 3 vertices";
 			ply_error_msg[PlyInfo::E_BAD_VERT_INDEX ]="Bad vertex index in face";
 			ply_error_msg[PlyInfo::E_BAD_VERT_INDEX_EDGE ]="Bad vertex index in edge";
@@ -691,7 +705,7 @@ public:
 				{
 					if( pf.Read( (void *)&(ca) )==-1 )
 					{
-						pi.status = PlyInfo::E_SHORTFILE;
+						pi.status = ReadFailure(pf);
 						return pi.status;
 					}
 					//camera.valid     = true;
@@ -743,7 +757,7 @@ public:
 					va.fc[3] = 1.0f;
 					if( pf.Read( (void *)&(va) )==-1 )
 					{
-						pi.status = PlyInfo::E_SHORTFILE;
+						pi.status = ReadFailure(pf);
 						return pi.status;
 					}
 
@@ -840,7 +854,7 @@ public:
 					ea.a = 255;
 					if( pf.Read(&ea)==-1 )
 					{
-						pi.status = PlyInfo::E_SHORTFILE;
+						pi.status = ReadFailure(pf);
 						return pi.status;
 					}
 					if( ea.v1<0 || ea.v2<0 || ea.v1>=m.vn || ea.v2>=m.vn)
@@ -869,7 +883,7 @@ public:
 					fa.a = 255;
 					if( pf.Read(&fa)==-1 )
 					{
-						pi.status = PlyInfo::E_SHORTFILE;
+						pi.status = ReadFailure(pf);
 						return pi.status;
 					}
 					if(fa.size<3)
@@ -1026,7 +1040,7 @@ public:
 				{
 					if( pf.Read(0)==-1)
 					{
-						pi.status = PlyInfo::E_SHORTFILE;
+						pi.status = ReadFailure(pf);
 						return pi.status;
 					}
 				}
@@ -1126,7 +1140,7 @@ public:
 				{
 					if( pf.Read( (void *)&(ca) )==-1 )
 					{
-						pi.status = PlyInfo::E_SHORTFILE;
+						pi.status = ReadFailure(pf);
 						return pi.status;
 					}
 					camera.valid     = true;
@@ -1256,7 +1270,7 @@ public:
             if(pi.cb && (j%1000)==0) pi.cb(50+j*50/n,"Tristrip Face Loading");
             if( pf.Read(&tsa)==-1 )
             {
-                pi.status = PlyInfo::E_SHORTFILE;
+                pi.status = ReadFailure(pf);
                 return false;
             }
             int remainder=0;
@@ -1323,7 +1337,7 @@ public:
             if( pf.Read(&rga)==-1 )
             {
                 //qDebug("Error after loading %i elements",j);
-                pi.status = PlyInfo::E_SHORTFILE;
+                pi.status = ReadFailure(pf);
                 return false;
             }
             else
