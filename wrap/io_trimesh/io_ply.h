@@ -77,6 +77,13 @@ public:
   /// a string containing the current ply header. Useful for showing it to the user.
   std::string header;
 
+  /// Comment lines that ExporterPLY writes into the header after its own, each without the
+  /// leading "comment " keyword. A header comment is the only place PLY offers for metadata that
+  /// is not a per-element value (MeshLab, for instance, records there which property holds the
+  /// current scalar's values). The importer does not fill it: a file's comments are read from
+  /// ply::PlyFile::comments, as the TextureFile ones are.
+  std::vector<std::string> comments;
+
 enum Error
 {
 	// Funzioni superiori
@@ -395,7 +402,9 @@ template <class MeshType> class PlyAttributeHelper
             { // trying to use named attribute to retrieve the value to store
                 assert(vcg::tri::HasPerVertexAttribute(m,pi.VertAttrNameVec[i]));
                 if (!pi.VertDescriptorVec[i].islist){
-                    switch (pi.VertDescriptorVec[i].stotype1)
+                    // Typed by the memory type: plylib converts the file's type (stotype1) into
+                    // memtype1 as it reads, so the attribute holds memtype1 values.
+                    switch (pi.VertDescriptorVec[i].memtype1)
                     {
                     case ply::T_FLOAT  : thfv[i] = vcg::tri::Allocator<MeshType>::template FindPerVertexAttribute<float>(m,pi.VertAttrNameVec[i]); break;
                     case ply::T_DOUBLE : thdv[i] = vcg::tri::Allocator<MeshType>::template FindPerVertexAttribute<double>(m,pi.VertAttrNameVec[i]); break;
@@ -433,7 +442,7 @@ template <class MeshType> class PlyAttributeHelper
             { // trying to use named attribute to retrieve the value to store
                 assert(vcg::tri::HasPerFaceAttribute(m,pi.FaceAttrNameVec[i]));
                 if (!pi.FaceDescriptorVec[i].islist) {
-                    switch (pi.FaceDescriptorVec[i].stotype1)
+                    switch (pi.FaceDescriptorVec[i].memtype1) // the memory type, as for vertices
                     {
                     case ply::T_FLOAT  : thff[i] = vcg::tri::Allocator<MeshType>::template FindPerFaceAttribute<float>(m,pi.FaceAttrNameVec[i]); break;
                     case ply::T_DOUBLE : thdf[i] = vcg::tri::Allocator<MeshType>::template FindPerFaceAttribute<double>(m,pi.FaceAttrNameVec[i]); break;

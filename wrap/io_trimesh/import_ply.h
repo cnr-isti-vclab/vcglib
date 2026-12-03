@@ -816,7 +816,11 @@ public:
                             double td(0); float tf(0);int ti;short ts; char tc; unsigned char tu;
                             char *vad = (char *)(&va) + VPV[k].offset1;
                             
-                            switch (pi.VertDescriptorVec[k].stotype1)
+                            // The auxiliary record holds the value converted to the memory type,
+                            // which is also the attribute's (PlyAttributeHelper): a caller may
+                            // read, say, a double or uint property into a float attribute by
+                            // setting memtype1 alone.
+                            switch (pi.VertDescriptorVec[k].memtype1)
                             {
                             case ply::T_FLOAT  : tf = *((float*)vad);           PAH.thfv[k][&*vi] = tf; break;
                             case ply::T_DOUBLE : td = *((double*)vad);          PAH.thdv[k][&*vi] = td; break;
@@ -953,7 +957,7 @@ public:
 							{
 								double td(0); float tf(0); int ti; short ts; char tc; unsigned char tu;
 								char *vad = (char *)(&fa) + FPV[k].offset1;
-								switch(pi.FaceDescriptorVec[k].stotype1)
+								switch(pi.FaceDescriptorVec[k].memtype1) // the memory type, as for vertices
 								{
 								case ply::T_FLOAT:  tf = *((float*)vad);         PAH.thff[k][&*dst] = tf; break;
 								case ply::T_DOUBLE: td = *((double*)vad);        PAH.thdf[k][&*dst] = td; break;

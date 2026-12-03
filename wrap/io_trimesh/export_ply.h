@@ -159,6 +159,8 @@ public:
 				"format %s 1.0\n"
 				"comment VCGLIB generated\n" ,
 				h);
+		for(const std::string &comment : pi.comments)
+			fprintf(fpout,"comment %s\n",comment.c_str());
 
 		if (((pi.mask & Mask::IOM_WEDGTEXCOORD) != 0) || ((pi.mask & Mask::IOM_VERTTEXCOORD) != 0))
 		{
@@ -439,7 +441,9 @@ public:
 		VertexIterator vi;
 		SimpleTempData<typename SaveMeshType::VertContainer,int> indices(m.vert);
         
-        PlyAttributeHelper<SaveMeshType> PAH(pi,m);
+        // The const constructor, which sets up the const handles the writing below reads: m is
+        // not const here, and would pick the loading one, leaving those handles null.
+        PlyAttributeHelper<SaveMeshType> PAH(pi,static_cast<const SaveMeshType &>(m));
 
 		for(j=0,vi=m.vert.begin();vi!=m.vert.end();++vi){
 			vp=&(*vi);
@@ -573,8 +577,10 @@ public:
 							if (!pi.VertDescriptorVec[i].islist){
 								switch (pi.VertDescriptorVec[i].stotype1)
 								{
-								case ply::T_FLOAT  : tf=PAH.tchfv[i][vp]; fprintf(fpout,"%f ",tf); break;
-								case ply::T_DOUBLE : td=PAH.tchdv[i][vp]; fprintf(fpout,"%lf ",td); break;
+								// %.*g, as the standard fields: %f keeps six decimals, and writes 0 for
+								// any value below 1e-6
+								case ply::T_FLOAT  : tf=PAH.tchfv[i][vp]; fprintf(fpout,"%.*g ",vcg::tri::io::Precision<float>::digits(),tf); break;
+								case ply::T_DOUBLE : td=PAH.tchdv[i][vp]; fprintf(fpout,"%.*g ",vcg::tri::io::Precision<double>::digits(),td); break;
 								case ply::T_INT    : ti=PAH.tchiv[i][vp]; fprintf(fpout,"%i ",ti); break;
 								case ply::T_SHORT  : ti=PAH.tchsv[i][vp]; fprintf(fpout,"%i ",ti); break;
 								case ply::T_CHAR   : ti=PAH.tchcv[i][vp]; fprintf(fpout,"%i ",ti); break;
@@ -596,7 +602,7 @@ public:
 							switch (pi.VertDescriptorVec[i].memtype1)
 							{
 							case ply::T_FLOAT  : tf=*( (float  *)        (((char *)vp)+pi.VertDescriptorVec[i].offset1)); fprintf(fpout,"%f ",tf); break;
-							case ply::T_DOUBLE : td=*( (double *)        (((char *)vp)+pi.VertDescriptorVec[i].offset1)); fprintf(fpout,"%lf ",tf); break;
+							case ply::T_DOUBLE : td=*( (double *)        (((char *)vp)+pi.VertDescriptorVec[i].offset1)); fprintf(fpout,"%lf ",td); break;
 							case ply::T_INT    : ti=*( (int	*)           (((char *)vp)+pi.VertDescriptorVec[i].offset1)); fprintf(fpout,"%i ",ti); break;
 							case ply::T_SHORT  : ti=*( (short  *)        (((char *)vp)+pi.VertDescriptorVec[i].offset1)); fprintf(fpout,"%i ",ti); break;
 							case ply::T_CHAR   : ti=*( (char   *)        (((char *)vp)+pi.VertDescriptorVec[i].offset1)); fprintf(fpout,"%i ",ti); break;
@@ -872,8 +878,9 @@ public:
 							if(!pi.FaceDescriptorVec[i].islist) {
 								switch (pi.FaceDescriptorVec[i].stotype1)
 								{
-								case ply::T_FLOAT  : tf=PAH.tchff[i][fp]; fprintf(fpout,"%f ",tf); break;
-								case ply::T_DOUBLE : td=PAH.tchdf[i][fp]; fprintf(fpout,"%g ",td); break;
+								// %.*g with the type's digits, as for vertices
+								case ply::T_FLOAT  : tf=PAH.tchff[i][fp]; fprintf(fpout,"%.*g ",vcg::tri::io::Precision<float>::digits(),tf); break;
+								case ply::T_DOUBLE : td=PAH.tchdf[i][fp]; fprintf(fpout,"%.*g ",vcg::tri::io::Precision<double>::digits(),td); break;
 								case ply::T_INT    : ti=PAH.tchif[i][fp]; fprintf(fpout,"%i ",ti); break;
 								case ply::T_SHORT  : ti=PAH.tchsf[i][fp]; fprintf(fpout,"%i ",ti); break;
 								case ply::T_CHAR   : ti=PAH.tchcf[i][fp]; fprintf(fpout,"%i ",ti); break;
@@ -895,7 +902,7 @@ public:
 							switch (pi.FaceDescriptorVec[i].memtype1)
 							{
 							case  ply::T_FLOAT	:		tf=*( (float  *)		(((char *)fp)+pi.FaceDescriptorVec[i].offset1));	fprintf(fpout,"%g ",tf); break;
-							case  ply::T_DOUBLE :		td=*( (double *)		(((char *)fp)+pi.FaceDescriptorVec[i].offset1));	fprintf(fpout,"%g ",tf); break;
+							case  ply::T_DOUBLE :		td=*( (double *)		(((char *)fp)+pi.FaceDescriptorVec[i].offset1));	fprintf(fpout,"%g ",td); break;
 							case  ply::T_INT		:		ti=*( (int	*)		(((char *)fp)+pi.FaceDescriptorVec[i].offset1));	fprintf(fpout,"%i ",ti); break;
 							case  ply::T_SHORT	:		ti=*( (short  *)		(((char *)fp)+pi.FaceDescriptorVec[i].offset1));	fprintf(fpout,"%i ",ti); break;
 							case  ply::T_CHAR		:		ti=*( (char   *)		(((char *)fp)+pi.FaceDescriptorVec[i].offset1));	fprintf(fpout,"%i ",ti); break;
