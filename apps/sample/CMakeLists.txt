@@ -55,6 +55,7 @@ set(VCG_EXAMPLE_PROJECTS
 	trimesh_sampling
 	trimesh_select
 	trimesh_smooth
+	trimesh_sphere_accessibility
 	trimesh_split_vertex
 	trimesh_texture
 	trimesh_texture_clean
