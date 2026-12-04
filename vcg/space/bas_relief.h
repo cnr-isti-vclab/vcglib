@@ -208,7 +208,7 @@ public:
             for (int i = 0; i < grid.size(); ++i)
                 g[axis][i] -= (1 - 1 / coarseCompression) * coarse[i];
         }
-        return Integrate(grid, g, nullptr, cb, true);
+        return Integrate(grid, g, nullptr, cb);
     }
 
 private:
@@ -337,8 +337,7 @@ private:
 
     // Forward preconditioner applications unchanged, with a cancellation
     // checkpoint on each conjugate-gradient iteration.
-    template <class Preconditioner>
-    class ReportingPreconditioner : public Preconditioner
+    class ReportingPreconditioner : public RegularGridMultigrid
     {
     public:
         CallBackPos *callback = nullptr;
@@ -346,15 +345,14 @@ private:
 
         /// Apply the preconditioner to rhs and report progress through the solve.
         /// Cancellation aborts the solve by propagating Progress's exception.
-        template <class Rhs>
-        decltype(auto) solve(const Eigen::MatrixBase<Rhs> &rhs) const
+        const Eigen::VectorXd &solve(const Eigen::VectorXd &rhs) const
         {
             if (callback) {
                 Progress(callback, 82 + int(11LL * iteration / (iterationLimit + 1)),
                          "Solving bas-relief Poisson system");
                 ++iteration;
             }
-            return Preconditioner::solve(rhs.derived());
+            return RegularGridMultigrid::solve(rhs);
         }
 
     private:
@@ -363,10 +361,9 @@ private:
 
     // Recover heights by minimizing squared error against the forward
     // differences. Fix background heights when the mask is supplied, otherwise
-    // choose one zero reference height. The rectangular multigrid option is
-    // for the latter system only. Throw on cancellation or solver failure.
-    static Field Integrate(Grid grid, const Gradient &g, const Mask *foreground,
-                           CallBackPos *cb, bool multigrid = false)
+    // choose one zero reference height. Use the same fixed samples in the
+    // multigrid correction. Throw on cancellation or solver failure.
+    static Field Integrate(Grid grid, const Gradient &g, const Mask *foreground, CallBackPos *cb)
     {
         Progress(cb, 76, "Assembling bas-relief Poisson system");
         const int n = grid.size();
@@ -402,26 +399,9 @@ private:
         }
         matrix.finalize();
 
-        using Matrix = Eigen::SparseMatrix<double>;
-        if (multigrid) {
-            Eigen::ConjugateGradient<Matrix, Eigen::Lower,
-                                     ReportingPreconditioner<RegularGridMultigrid>> solver;
-            solver.preconditioner().SetGrid(grid.width, grid.height);
-            return SolvePoisson(solver, grid, matrix, rhs, cb);
-        }
-        Eigen::ConjugateGradient<Matrix, Eigen::Lower,
-                                 ReportingPreconditioner<Eigen::IncompleteCholesky<double>>> solver;
-        return SolvePoisson(solver, grid, matrix, rhs, cb);
-    }
-
-    // Build the selected preconditioner and solve the assembled system to
-    // a relative residual tolerance of 1e-7. The same iteration limit and
-    // cancellation semantics apply to either preconditioner.
-    template <class Solver>
-    static Field SolvePoisson(Solver &solver, Grid grid, const Eigen::SparseMatrix<double> &matrix,
-                              const Eigen::VectorXd &rhs, CallBackPos *cb)
-    {
         Progress(cb, 80, "Preparing bas-relief Poisson preconditioner");
+        Eigen::ConjugateGradient<Eigen::SparseMatrix<double>, Eigen::Lower, ReportingPreconditioner> solver;
+        solver.preconditioner().SetGrid(grid.width, grid.height, hasBackground ? foreground : nullptr);
         // Longer grids can need more iterations to reach the same tolerance.
         const int iterationLimit = 2500 * (1 + (std::max(grid.width, grid.height) - 1) / 1024);
         solver.setTolerance(1e-7);

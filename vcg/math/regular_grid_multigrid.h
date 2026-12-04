@@ -36,51 +36,64 @@
 namespace vcg {
 
 /// Geometric V-cycle preconditioner for the unit-weight 2D grid graph
-/// Laplacian with free outer boundaries and sample zero fixed. Vectors are
-/// double precision and row-major. Use one instance per concurrent solve.
+/// Laplacian with free outer boundaries. An optional foreground mask fixes
+/// zero-mask samples; without fixed samples, sample zero is pinned. Vectors
+/// are double precision and row-major. Use one instance per concurrent solve.
 class RegularGridMultigrid
 {
 public:
     /// Set the dimensions before calling compute(). Both counts must be positive
-    /// and their product must fit in an int.
-    void SetGrid(int width, int height)
+    /// and their product must fit in an int. An optional row-major foreground
+    /// mask must have width * height entries and remain alive through compute().
+    /// An all-foreground mask uses the same pin as an omitted mask.
+    void SetGrid(int width, int height, const std::vector<unsigned char> *foreground = nullptr)
     {
         if (width <= 0 || height <= 0 || 1LL * width * height > std::numeric_limits<int>::max())
             throw std::invalid_argument("Invalid multigrid dimensions.");
+        if (foreground && foreground->size() != std::size_t(width) * height)
+            throw std::invalid_argument("Multigrid mask size does not match the grid.");
         width_ = width;
         height_ = height;
+        foreground_ = foreground;
     }
 
     /// Build the hierarchy for the configured grid. matrix must be its pinned
-    /// Laplacian, with an identity row/column for sample zero.
+    /// Laplacian, with an identity row/column for each fixed sample.
     template <class Matrix>
     RegularGridMultigrid &compute(const Matrix &matrix)
     {
         if (width_ <= 0 || matrix.rows() != width_ * height_ || matrix.cols() != matrix.rows())
             throw std::invalid_argument("Multigrid matrix size does not match the grid.");
         levels_.clear();
-        int w = width_, h = height_;
-        for (;;) {
-            levels_.emplace_back(w, h);
-            if (w * h <= 64)
-                break;
-            w = w / 2 + w % 2;
-            h = h / 2 + h % 2;
+        levels_.emplace_back(width_, height_);
+        if (foreground_ &&
+            std::find(foreground_->begin(), foreground_->end(), 0) != foreground_->end())
+            levels_.front().foreground = *foreground_;
+        while (levels_.back().rhs.size() > 64) {
+            const std::size_t fineIndex = levels_.size() - 1;
+            const int w = levels_.back().width;
+            const int h = levels_.back().height;
+            levels_.emplace_back(w / 2 + w % 2, h / 2 + h % 2);
+            CoarsenMask(levels_[fineIndex], levels_.back());
         }
 
-        // Pin one coarse sample for a direct solve on the quotient by constants.
+        // Pin a sample on the unmasked coarsest grid. A masked grid is
+        // already grounded by its fixed background samples.
         const Level &coarse = levels_.back();
+        const int w = coarse.width, h = coarse.height;
         Eigen::MatrixXd matrix0 = Eigen::MatrixXd::Zero(w * h, w * h);
-        matrix0(0, 0) = 1;
+        const auto free = [&](int i) { return coarse.foreground.empty() ? i != 0 : coarse.Active(i); };
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x) {
                 const int i = y * w + x;
-                if (i == 0)
+                if (!free(i)) {
+                    matrix0(i, i) = 1;
                     continue;
+                }
                 matrix0(i, i) = coarse.Degree(x, y);
-                if (x + 1 < w)
+                if (x + 1 < w && free(i + 1))
                     matrix0(i + 1, i) = -1;
-                if (y + 1 < h)
+                if (y + 1 < h && free(i + w))
                     matrix0(i + w, i) = -1;
             }
         base_.compute(matrix0);
@@ -96,6 +109,14 @@ public:
     {
         Level &fine = levels_.front();
         fine.rhs = rhs;
+        if (!fine.foreground.empty()) {
+            Cycle(0);
+            // Fixed rows are independent identities in the fine system.
+            for (Eigen::Index i = 0; i < rhs.size(); ++i)
+                if (!fine.Active(int(i)))
+                    fine.value[i] = rhs[i];
+            return fine.value;
+        }
         // Transfer the pinned problem to a zero-sum free-boundary problem.
         // On return, subtract the value at the pinned node. These maps are
         // adjoints, and together they leave the pinned equation unchanged.
@@ -112,9 +133,13 @@ private:
     {
         int width, height;
         Eigen::VectorXd rhs, value;
+        std::vector<unsigned char> foreground;
 
         // Allocate row-major scratch arrays for this grid.
         Level(int w, int h) : width(w), height(h), rhs(w * h), value(w * h) {}
+
+        // Test whether a sample participates in the correction on this level.
+        bool Active(int i) const { return foreground.empty() || foreground[i] != 0; }
 
         // Count edges incident to a sample, omitting neighbors outside the grid.
         int Degree(int x, int y) const
@@ -138,15 +163,31 @@ private:
                 for (int y = 0; y < height; ++y)
                     for (int x = (y + color) % 2; x < width; x += 2) {
                         const int i = y * width + x;
-                        value[i] = (rhs[i] + NeighborSum(x, y, i)) / Degree(x, y);
+                        if (Active(i))
+                            value[i] = (rhs[i] + NeighborSum(x, y, i)) / Degree(x, y);
                     }
             }
         }
     };
 
+    // A coarse cell is free only if every fine sample in its 2x2 block
+    // is free. This preserves holes and cuts as constraints on the coarse
+    // correction; narrow components still receive fine-grid smoothing.
+    static void CoarsenMask(const Level &fine, Level &coarse)
+    {
+        if (fine.foreground.empty())
+            return;
+        coarse.foreground.assign(std::size_t(coarse.width) * coarse.height, 1);
+        for (int y = 0; y < fine.height; ++y)
+            for (int x = 0; x < fine.width; ++x)
+                if (!fine.Active(y * fine.width + x))
+                    coarse.foreground[(y / 2) * coarse.width + x / 2] = 0;
+    }
+
     // Apply the 2D bilinear transfer or its transpose using the same weights
     // in both directions. Each coarse sample corresponds to an even fine index.
     // Clamp the last half-step to the nearest sample at an even-sized boundary.
+    // Fixed fine rows are excluded and fixed coarse values remain zero.
     template <class Apply>
     static void Transfer(const Level &fine, const Level &coarse, Apply apply)
     {
@@ -155,10 +196,13 @@ private:
             const int y1 = std::min(y0 + (y % 2), coarse.height - 1);
             const double wy = y0 == y1 ? 0 : 0.5;
             for (int x = 0; x < fine.width; ++x) {
+                const int i = y * fine.width + x;
+                if (!fine.Active(i))
+                    continue;
                 const int x0 = x / 2;
                 const int x1 = std::min(x0 + (x % 2), coarse.width - 1);
                 const double wx = x0 == x1 ? 0 : 0.5;
-                apply(x, y, y * fine.width + x, y0 * coarse.width + x0,
+                apply(x, y, i, y0 * coarse.width + x0,
                       y1 * coarse.width + x0, x1 - x0, wx, wy);
             }
         }
@@ -170,7 +214,12 @@ private:
     {
         Level &fine = levels_[level];
         if (level + 1 == levels_.size()) {
-            fine.rhs[0] = 0;
+            if (fine.foreground.empty())
+                fine.rhs[0] = 0;
+            else
+                for (Eigen::Index i = 0; i < fine.rhs.size(); ++i)
+                    if (!fine.Active(int(i)))
+                        fine.rhs[i] = 0;
             fine.value = base_.solve(fine.rhs);
             return;
         }
@@ -199,6 +248,7 @@ private:
     }
 
     int width_ = 0, height_ = 0;
+    const std::vector<unsigned char> *foreground_ = nullptr;
     mutable std::vector<Level> levels_;
     Eigen::LDLT<Eigen::MatrixXd> base_;
 };
