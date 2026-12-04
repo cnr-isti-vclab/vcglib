@@ -98,6 +98,7 @@ public:
               std::isfinite(step) && step >= 0 &&
               std::isfinite(detailGain) && detailGain >= 0 && diffusionIterations >= 0))
             throw std::invalid_argument("Invalid Weyrich compression parameters.");
+        Progress(cb, 22, "Compressing bas-relief gradients");
         Gradient g = Differences(grid, input);
         Mask smooth(grid.size(), 1);
         // The compression acts on slopes over a plate whose longer side is
@@ -106,6 +107,8 @@ public:
         // are the quantities integrated by the discrete solver.
         const float samplesPerUnit = float(std::max(grid.width, grid.height) - 1);
         for (int i = 0; i < grid.size(); ++i) {
+            if (i % 65536 == 0)
+                Progress(cb, 22 + int(43LL * i / grid.size()), "Compressing bas-relief gradients");
             const float length = samplesPerUnit * std::hypot(g[0][i], g[1][i]);
             const bool silhouette = length >= threshold ||
                 foreground[i] != foreground[grid.right(i)] ||
@@ -118,8 +121,10 @@ public:
         }
 
         if (detailGain != 1 && diffusionIterations > 0) {
-            for (auto &component : g) {
-                const Field low = Diffuse(grid, component, smooth, diffusionIterations, false, cb);
+            for (int axis = 0; axis < 2; ++axis) {
+                Field &component = g[axis];
+                const Field low = Diffuse(grid, component, smooth, diffusionIterations,
+                                          false, cb, 65 + 5 * axis, 5);
                 for (int i = 0; i < grid.size(); ++i)
                     if (smooth[i])
                         component[i] = low[i] + detailGain * (component[i] - low[i]);
@@ -141,11 +146,11 @@ public:
         if (!(std::isfinite(baseCompression) && baseCompression >= 1 &&
               std::isfinite(fineGain) && fineGain >= 0 && iterations >= 0))
             throw std::invalid_argument("Invalid Kerber range compression parameters.");
-        const Field base = Bilateral(grid, input, foreground, spatialSigma, rangeSigma, cb);
+        const Field base = Bilateral(grid, input, foreground, spatialSigma, rangeSigma, cb, 25, 40);
         Field detail(grid.size());
         for (int i = 0; i < grid.size(); ++i)
             detail[i] = input[i] - base[i];
-        const Field coarse = Diffuse(grid, detail, foreground, iterations, true, cb);
+        const Field coarse = Diffuse(grid, detail, foreground, iterations, true, cb, 65, 10);
         for (int i = 0; i < grid.size(); ++i)
             detail[i] = base[i] / baseCompression + coarse[i] + fineGain * (detail[i] - coarse[i]);
         return detail;
@@ -165,6 +170,7 @@ public:
         if (!(std::isfinite(outlierTolerance) && outlierTolerance > 0 &&
               std::isfinite(coarseCompression) && coarseCompression >= 1))
             throw std::invalid_argument("Invalid Kerber gradient compression parameters.");
+        Progress(cb, 22, "Detecting bas-relief gradient outliers");
         Gradient g = Differences(grid, input);
         const std::array<Mask, 2> valid = {{
             EdgeMask(grid, foreground, true), EdgeMask(grid, foreground, false)
@@ -197,7 +203,7 @@ public:
                 if (!mask[i])
                     g[axis][i] = 0;
             }
-            const Field coarse = Bilateral(grid, g[axis], mask, spatialSigma, rangeSigma, cb);
+            const Field coarse = Bilateral(grid, g[axis], mask, spatialSigma, rangeSigma, cb, 25 + 20 * axis, 20);
             for (int i = 0; i < grid.size(); ++i)
                 g[axis][i] -= (1 - 1 / coarseCompression) * coarse[i];
         }
@@ -251,9 +257,9 @@ private:
 
     // Apply a Gaussian bilateral filter through a mask, using a radius of
     // three spatial standard deviations. Masked samples contribute no weight
-    // and stay zero in the result.
+    // and stay zero in the result. Report row progress in [start, start + span).
     static Field Bilateral(Grid grid, const Field &field, const Mask &mask,
-                           float spatialSigma, float rangeSigma, CallBackPos *cb)
+                           float spatialSigma, float rangeSigma, CallBackPos *cb, int start, int span)
     {
         if (!(spatialSigma > 0 && spatialSigma <= 64 && rangeSigma > 0 &&
               std::isfinite(rangeSigma)))
@@ -271,8 +277,7 @@ private:
 
         Field result(grid.size());
         for (int y = 0; y < grid.height; ++y) {
-            if (y % 8 == 0)
-                Progress(cb, 25 + 40 * y / grid.height, "Filtering bas-relief detail");
+            Progress(cb, start + int(1LL * span * y / grid.height), "Filtering bas-relief detail");
             for (int x = 0; x < grid.width; ++x) {
                 const int i = y * grid.width + x;
                 if (!mask[i])
@@ -299,14 +304,18 @@ private:
     // Diffuse through the four active neighbors using the previous iteration's
     // values. Masked samples stay fixed. With restrictEdges, steep central
     // differences slow diffusion according to Kerber's modified Laplacian.
+    // Report row progress across iterations in [start, start + span).
     static Field Diffuse(Grid grid, Field field, const Mask &mask, int iterations,
-                         bool restrictEdges, CallBackPos *cb)
+                         bool restrictEdges, CallBackPos *cb, int start, int span)
     {
         Field next = field;
         for (int t = 0; t < iterations; ++t) {
-            if (t % 4 == 0)
-                Progress(cb, 65 + 10 * t / iterations, "Diffusing bas-relief detail");
             for (int i = 0; i < grid.size(); ++i) {
+                if (cb && i % (16LL * grid.width) == 0) {
+                    const auto row = static_cast<long long>(t) * grid.height + i / grid.width;
+                    Progress(cb, start + int(span * row / (static_cast<long long>(iterations) * grid.height)),
+                             "Diffusing bas-relief detail");
+                }
                 if (!mask[i])
                     continue;
                 const int x = i % grid.width, y = i / grid.width;
@@ -325,51 +334,83 @@ private:
         return field;
     }
 
+    // Eigen's conjugate gradients apply the preconditioner on each iteration.
+    // Forward those calls unchanged and use them as cancellation checkpoints.
+    class ReportingCholesky : public Eigen::IncompleteCholesky<double>
+    {
+    public:
+        CallBackPos *callback = nullptr;
+        int iterationLimit = 1;
+
+        /// Apply the factorization to rhs and report progress through the solve.
+        /// Cancellation aborts the solve by propagating Progress's exception.
+        template <class Rhs>
+        auto solve(const Eigen::MatrixBase<Rhs> &rhs) const
+        {
+            if (callback) {
+                Progress(callback, 82 + int(11LL * iteration / (iterationLimit + 1)),
+                         "Solving bas-relief Poisson system");
+                ++iteration;
+            }
+            return Eigen::IncompleteCholesky<double>::solve(rhs);
+        }
+
+    private:
+        mutable int iteration = 0;
+    };
+
     // Recover heights by minimizing squared error against the forward
     // differences. Fix background heights when the mask is supplied, otherwise
-    // choose one zero reference height. Throw if the sparse solve fails.
+    // choose one zero reference height. Throw on cancellation or solver failure.
     static Field Integrate(Grid grid, const Gradient &g, const Mask *foreground, CallBackPos *cb)
     {
         Progress(cb, 76, "Assembling bas-relief Poisson system");
         const int n = grid.size();
         // D^T D is the grid graph Laplacian. Every discrete difference contributes
-        // even at a suppressed silhouette, where its target is zero. Fix background
-        // heights when requested, otherwise fix one sample to remove the nullspace.
+        // even at a suppressed silhouette, where its target is zero.
         const bool hasBackground = foreground &&
             std::find(foreground->begin(), foreground->end(), 0) != foreground->end();
         const auto free = [&](int i) { return hasBackground ? (*foreground)[i] != 0 : i != 0; };
         Eigen::VectorXd rhs = Eigen::VectorXd::Zero(n);
-        std::vector<Eigen::Triplet<double>> coefficients;
-        coefficients.reserve(std::size_t(n) * 3);
+        Eigen::SparseMatrix<double> matrix(n, n);
+        // Insert each column in order, avoiding a second full-size triplet array.
+        matrix.reserve(Eigen::Index(n) * 3);
         for (int i = 0; i < n; ++i) {
+            if (i % 65536 == 0)
+                Progress(cb, 76 + int(4LL * i / n), "Assembling bas-relief Poisson system");
+            matrix.startVec(i);
             if (!free(i)) {
-                coefficients.emplace_back(i, i, 1);
+                matrix.insertBack(i, i) = 1;
                 continue;
             }
             const int x = i % grid.width, y = i / grid.width;
-            int degree = 0;
-            const auto edge = [&](int j, double target) {
-                ++degree;
-                rhs[i] += target;
-                if (j < i && free(j))
-                    coefficients.emplace_back(i, j, -1);
-            };
-            if (x + 1 < grid.width) edge(i + 1, -g[0][i]);
-            if (x > 0) edge(i - 1, g[0][i - 1]);
-            if (y + 1 < grid.height) edge(i + grid.width, -g[1][i]);
-            if (y > 0) edge(i - grid.width, g[1][i - grid.width]);
-            coefficients.emplace_back(i, i, degree);
+            const bool right = x + 1 < grid.width;
+            const bool up = y + 1 < grid.height;
+            if (right) rhs[i] -= g[0][i];
+            if (x > 0) rhs[i] += g[0][i - 1];
+            if (up) rhs[i] -= g[1][i];
+            if (y > 0) rhs[i] += g[1][i - grid.width];
+            matrix.insertBack(i, i) = right + (x > 0) + up + (y > 0);
+            if (right && free(i + 1))
+                matrix.insertBack(i + 1, i) = -1;
+            if (up && free(i + grid.width))
+                matrix.insertBack(i + grid.width, i) = -1;
         }
-        Eigen::SparseMatrix<double> matrix(n, n);
-        matrix.setFromTriplets(coefficients.begin(), coefficients.end());
-        Progress(cb, 82, "Solving bas-relief Poisson system");
-        Eigen::ConjugateGradient<Eigen::SparseMatrix<double>, Eigen::Lower,
-                                 Eigen::IncompleteCholesky<double>> solver;
+        matrix.finalize();
+
+        Progress(cb, 80, "Factoring bas-relief Poisson system");
+        Eigen::ConjugateGradient<Eigen::SparseMatrix<double>, Eigen::Lower, ReportingCholesky> solver;
+        // Longer grids can need more iterations to reach the same tolerance.
+        const int iterationLimit = 2500 * (1 + (std::max(grid.width, grid.height) - 1) / 1024);
         solver.setTolerance(1e-7);
-        solver.setMaxIterations(2500);
+        solver.setMaxIterations(iterationLimit);
         solver.compute(matrix);
         if (solver.info() != Eigen::Success)
             throw std::runtime_error("Could not factor the bas-relief Poisson system.");
+
+        solver.preconditioner().callback = cb;
+        solver.preconditioner().iterationLimit = iterationLimit;
+        Progress(cb, 82, "Solving bas-relief Poisson system");
         const Eigen::VectorXd result = solver.solve(rhs);
         if (solver.info() != Eigen::Success || !result.allFinite())
             throw std::runtime_error("The bas-relief Poisson solve did not converge.");
