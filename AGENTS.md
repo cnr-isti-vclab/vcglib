@@ -28,6 +28,8 @@ mkdir -p build && cd build && cmake -GNinja -DVCG_BUILD_EXAMPLES=ON .. && ninja
 - **No duplication** of code or functionality. If something similar exists inside the library, extend or reuse it.
 - **Warn before large changes.** If a request needs a lot of new code, say so before starting and propose smaller alternatives.
 - **Look for leftovers.** After each change, check for files, functions, includes, or typedefs that are no longer used, and ask before removing them.
+- **Use the standard VCGLib opening comment.** Every VCGlib source and header file you add or edit must begin with the project banner and license block. Use `vcg/space/hrbf.h` as a format example and preserve the file's existing attribution and license. A standalone SPDX line does not replace the banner.
+- **Document every function you add or edit.** This includes private helpers. Explain each function's purpose and contract, including inputs, units, preconditions, outputs, side effects, and failure behavior where relevant. Use Doxygen comments for public APIs. Keep comments accurate when behavior changes.
 - Match the style of the surrounding code (naming, indentation, comment density).
 - C++17 is the standard (see `CMakeLists.txt`).
 - Samples in `apps/sample` are documentation, not tests (CI only builds them): short, readable top to bottom, showing only the algorithm they are about. Leave edge cases, regression checks and unrelated library features out.
