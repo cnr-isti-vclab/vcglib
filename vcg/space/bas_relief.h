@@ -32,6 +32,7 @@
 #include <vector>
 
 #include <Eigen/IterativeLinearSolvers>
+#include <vcg/math/regular_grid_multigrid.h>
 #include <wrap/callback.h>
 
 namespace vcg {
@@ -207,7 +208,7 @@ public:
             for (int i = 0; i < grid.size(); ++i)
                 g[axis][i] -= (1 - 1 / coarseCompression) * coarse[i];
         }
-        return Integrate(grid, g, nullptr, cb);
+        return Integrate(grid, g, nullptr, cb, true);
     }
 
 private:
@@ -334,25 +335,26 @@ private:
         return field;
     }
 
-    // Eigen's conjugate gradients apply the preconditioner on each iteration.
-    // Forward those calls unchanged and use them as cancellation checkpoints.
-    class ReportingCholesky : public Eigen::IncompleteCholesky<double>
+    // Forward preconditioner applications unchanged, with a cancellation
+    // checkpoint on each conjugate-gradient iteration.
+    template <class Preconditioner>
+    class ReportingPreconditioner : public Preconditioner
     {
     public:
         CallBackPos *callback = nullptr;
         int iterationLimit = 1;
 
-        /// Apply the factorization to rhs and report progress through the solve.
+        /// Apply the preconditioner to rhs and report progress through the solve.
         /// Cancellation aborts the solve by propagating Progress's exception.
         template <class Rhs>
-        auto solve(const Eigen::MatrixBase<Rhs> &rhs) const
+        decltype(auto) solve(const Eigen::MatrixBase<Rhs> &rhs) const
         {
             if (callback) {
                 Progress(callback, 82 + int(11LL * iteration / (iterationLimit + 1)),
                          "Solving bas-relief Poisson system");
                 ++iteration;
             }
-            return Eigen::IncompleteCholesky<double>::solve(rhs);
+            return Preconditioner::solve(rhs.derived());
         }
 
     private:
@@ -361,8 +363,10 @@ private:
 
     // Recover heights by minimizing squared error against the forward
     // differences. Fix background heights when the mask is supplied, otherwise
-    // choose one zero reference height. Throw on cancellation or solver failure.
-    static Field Integrate(Grid grid, const Gradient &g, const Mask *foreground, CallBackPos *cb)
+    // choose one zero reference height. The rectangular multigrid option is
+    // for the latter system only. Throw on cancellation or solver failure.
+    static Field Integrate(Grid grid, const Gradient &g, const Mask *foreground,
+                           CallBackPos *cb, bool multigrid = false)
     {
         Progress(cb, 76, "Assembling bas-relief Poisson system");
         const int n = grid.size();
@@ -398,15 +402,33 @@ private:
         }
         matrix.finalize();
 
-        Progress(cb, 80, "Factoring bas-relief Poisson system");
-        Eigen::ConjugateGradient<Eigen::SparseMatrix<double>, Eigen::Lower, ReportingCholesky> solver;
+        using Matrix = Eigen::SparseMatrix<double>;
+        if (multigrid) {
+            Eigen::ConjugateGradient<Matrix, Eigen::Lower,
+                                     ReportingPreconditioner<RegularGridMultigrid>> solver;
+            solver.preconditioner().SetGrid(grid.width, grid.height);
+            return SolvePoisson(solver, grid, matrix, rhs, cb);
+        }
+        Eigen::ConjugateGradient<Matrix, Eigen::Lower,
+                                 ReportingPreconditioner<Eigen::IncompleteCholesky<double>>> solver;
+        return SolvePoisson(solver, grid, matrix, rhs, cb);
+    }
+
+    // Build the selected preconditioner and solve the assembled system to
+    // a relative residual tolerance of 1e-7. The same iteration limit and
+    // cancellation semantics apply to either preconditioner.
+    template <class Solver>
+    static Field SolvePoisson(Solver &solver, Grid grid, const Eigen::SparseMatrix<double> &matrix,
+                              const Eigen::VectorXd &rhs, CallBackPos *cb)
+    {
+        Progress(cb, 80, "Preparing bas-relief Poisson preconditioner");
         // Longer grids can need more iterations to reach the same tolerance.
         const int iterationLimit = 2500 * (1 + (std::max(grid.width, grid.height) - 1) / 1024);
         solver.setTolerance(1e-7);
         solver.setMaxIterations(iterationLimit);
         solver.compute(matrix);
         if (solver.info() != Eigen::Success)
-            throw std::runtime_error("Could not factor the bas-relief Poisson system.");
+            throw std::runtime_error("Could not prepare the bas-relief Poisson preconditioner.");
 
         solver.preconditioner().callback = cb;
         solver.preconditioner().iterationLimit = iterationLimit;
@@ -415,7 +437,7 @@ private:
         if (solver.info() != Eigen::Success || !result.allFinite())
             throw std::runtime_error("The bas-relief Poisson solve did not converge.");
         Progress(cb, 94, "Finishing bas-relief height field");
-        return Field(result.data(), result.data() + n);
+        return Field(result.data(), result.data() + result.size());
     }
 };
 
