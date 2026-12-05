@@ -88,10 +88,12 @@ public:
     /// long side. flatBackground fixes uncovered samples during the solve.
     /// detailGain scales the detail band isolated by diffusionIterations.
     /// The optional callback reports progress and can cancel the calculation.
+    /// The optional row executor parallelizes the multigrid passes.
     static Field Weyrich(Grid grid, const Field &input, const Mask &foreground,
                          float compression, float threshold, float step,
                          bool flatBackground, float detailGain, int diffusionIterations,
-                         CallBackPos *cb = nullptr)
+                         CallBackPos *cb = nullptr,
+                         RegularGridMultigrid::RowExecutor executor = nullptr)
     {
         Validate(grid, input, foreground);
         if (!(std::isfinite(compression) && compression >= 0 &&
@@ -131,7 +133,7 @@ public:
                         component[i] = low[i] + detailGain * (component[i] - low[i]);
             }
         }
-        return Integrate(grid, g, flatBackground ? &foreground : nullptr, cb);
+        return Integrate(grid, g, flatBackground ? &foreground : nullptr, cb, executor);
     }
 
     /// Decompose and recombine heights as in Kerber et al. (2010), §2.
@@ -163,9 +165,11 @@ public:
     /// An outlier on either axis is excluded from both bilateral filters.
     /// coarseCompression divides the coarse gradient band before recombination.
     /// The optional callback reports progress and can cancel the calculation.
+    /// The optional row executor parallelizes the multigrid passes.
     static Field KerberGradient(Grid grid, const Field &input, const Mask &foreground,
                                 float spatialSigma, float rangeSigma, float outlierTolerance,
-                                float coarseCompression, CallBackPos *cb = nullptr)
+                                float coarseCompression, CallBackPos *cb = nullptr,
+                                RegularGridMultigrid::RowExecutor executor = nullptr)
     {
         Validate(grid, input, foreground);
         if (!(std::isfinite(outlierTolerance) && outlierTolerance > 0 &&
@@ -208,7 +212,7 @@ public:
             for (int i = 0; i < grid.size(); ++i)
                 g[axis][i] -= (1 - 1 / coarseCompression) * coarse[i];
         }
-        return Integrate(grid, g, nullptr, cb);
+        return Integrate(grid, g, nullptr, cb, executor);
     }
 
 private:
@@ -362,8 +366,10 @@ private:
     // Recover heights by minimizing squared error against the forward
     // differences. Fix background heights when the mask is supplied, otherwise
     // choose one zero reference height. Use the same fixed samples in the
-    // multigrid correction. Throw on cancellation or solver failure.
-    static Field Integrate(Grid grid, const Gradient &g, const Mask *foreground, CallBackPos *cb)
+    // multigrid correction. An optional executor runs independent grid rows.
+    // Throw on cancellation or solver failure.
+    static Field Integrate(Grid grid, const Gradient &g, const Mask *foreground, CallBackPos *cb,
+                           RegularGridMultigrid::RowExecutor executor)
     {
         Progress(cb, 76, "Assembling bas-relief Poisson system");
         const int n = grid.size();
@@ -402,6 +408,7 @@ private:
         Progress(cb, 80, "Preparing bas-relief Poisson preconditioner");
         Eigen::ConjugateGradient<Eigen::SparseMatrix<double>, Eigen::Lower, ReportingPreconditioner> solver;
         solver.preconditioner().SetGrid(grid.width, grid.height, hasBackground ? foreground : nullptr);
+        solver.preconditioner().SetRowExecutor(executor);
         // Longer grids can need more iterations to reach the same tolerance.
         const int iterationLimit = 2500 * (1 + (std::max(grid.width, grid.height) - 1) / 1024);
         solver.setTolerance(1e-7);

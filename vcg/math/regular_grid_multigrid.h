@@ -26,6 +26,7 @@
 #define VCG_REGULAR_GRID_MULTIGRID_H
 
 #include <algorithm>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -42,6 +43,14 @@ namespace vcg {
 class RegularGridMultigrid
 {
 public:
+    using RowTask = std::function<void(int first, int last)>;
+    using RowExecutor = void (*)(int count, int grain, const RowTask &task);
+
+    /// Set an optional synchronous executor. It may run disjoint ranges of
+    /// [0, count) concurrently and must finish all work before returning.
+    /// Grain is the requested number of rows per range. Null runs serially.
+    void SetRowExecutor(RowExecutor executor) { executor_ = executor; }
+
     /// Set the dimensions before calling compute(). Both counts must be positive
     /// and their product must fit in an int. An optional row-major foreground
     /// mask must have width * height entries and remain alive through compute().
@@ -153,22 +162,44 @@ private:
             return (x > 0 ? value[i - 1] : 0) + (x + 1 < width ? value[i + 1] : 0)
                  + (y > 0 ? value[i - width] : 0) + (y + 1 < height ? value[i + width] : 0);
         }
-
-        // One red-black Gauss-Seidel sweep. Reversing the colors on the
-        // post-sweep makes it the adjoint of the pre-sweep.
-        void Smooth(bool reverse)
-        {
-            for (int pass = 0; pass < 2; ++pass) {
-                const int color = reverse ? 1 - pass : pass;
-                for (int y = 0; y < height; ++y)
-                    for (int x = (y + color) % 2; x < width; x += 2) {
-                        const int i = y * width + x;
-                        if (Active(i))
-                            value[i] = (rhs[i] + NeighborSum(x, y, i)) / Degree(x, y);
-                    }
-            }
-        }
     };
+
+    // Dispatch regularly spaced rows in independent ranges. Small levels
+    // run inline to avoid dispatching work finer than the requested grain.
+    template <class Apply>
+    void ForRows(const Level &level, int first, int step, Apply apply) const
+    {
+        if (first >= level.height)
+            return;
+        const int count = 1 + (level.height - 1 - first) / step;
+        const int grain = 1 + (64 * 1024 - 1) / level.width;
+        const auto range = [&](int begin, int end) {
+            for (int row = begin; row < end; ++row)
+                apply(first + step * row);
+        };
+        if (executor_ && count > grain)
+            executor_(count, grain, range);
+        else
+            range(0, count);
+    }
+
+    // One red-black Gauss-Seidel sweep. Samples of a color are independent;
+    // all updates complete before the next color reads them. Reversing the
+    // colors on the post-sweep makes it the adjoint of the pre-sweep.
+    void Smooth(Level &level, bool reverse) const
+    {
+        for (int pass = 0; pass < 2; ++pass) {
+            const int color = reverse ? 1 - pass : pass;
+            ForRows(level, 0, 1, [&](int y) {
+                for (int x = (y + color) % 2; x < level.width; x += 2) {
+                    const int i = y * level.width + x;
+                    if (level.Active(i))
+                        level.value[i] = (level.rhs[i] + level.NeighborSum(x, y, i))
+                                       / level.Degree(x, y);
+                }
+            });
+        }
+    }
 
     // A coarse cell is free only if every fine sample in its 2x2 block
     // is free. This preserves holes and cuts as constraints on the coarse
@@ -187,11 +218,12 @@ private:
     // Apply the 2D bilinear transfer or its transpose using the same weights
     // in both directions. Each coarse sample corresponds to an even fine index.
     // Clamp the last half-step to the nearest sample at an even-sized boundary.
-    // Fixed fine rows are excluded and fixed coarse values remain zero.
+    // Fixed fine samples are excluded. Rows are visited from first, by step;
+    // callers must choose a subset whose writes are independent.
     template <class Apply>
-    static void Transfer(const Level &fine, const Level &coarse, Apply apply)
+    void Transfer(const Level &fine, const Level &coarse, int first, int step, Apply apply) const
     {
-        for (int y = 0; y < fine.height; ++y) {
+        ForRows(fine, first, step, [&](int y) {
             const int y0 = y / 2;
             const int y1 = std::min(y0 + (y % 2), coarse.height - 1);
             const double wy = y0 == y1 ? 0 : 0.5;
@@ -205,7 +237,7 @@ private:
                 apply(x, y, i, y0 * coarse.width + x0,
                       y1 * coarse.width + x0, x1 - x0, wx, wy);
             }
-        }
+        });
     }
 
     // Starting from zero, smooth, restrict the residual, solve the coarser
@@ -224,11 +256,11 @@ private:
             return;
         }
         fine.value.setZero();
-        fine.Smooth(false);
+        Smooth(fine, false);
 
         Level &coarse = levels_[level + 1];
         coarse.rhs.setZero();
-        Transfer(fine, coarse, [&](int x, int y, int i, int j0, int j1, int dx, double wx, double wy) {
+        const auto restrictRow = [&](int x, int y, int i, int j0, int j1, int dx, double wx, double wy) {
             const double r = fine.rhs[i] - fine.Degree(x, y) * fine.value[i] + fine.NeighborSum(x, y, i);
             coarse.rhs[j0] += (1 - wx) * (1 - wy) * r;
             if (dx) coarse.rhs[j0 + dx] += wx * (1 - wy) * r;
@@ -236,17 +268,24 @@ private:
                 coarse.rhs[j1] += (1 - wx) * wy * r;
                 if (dx) coarse.rhs[j1 + dx] += wx * wy * r;
             }
-        });
+        };
+        // Even fine rows write to one distinct coarse row each. Odd rows
+        // write to two, so split them into two colors of disjoint row pairs.
+        // Keep this order for both serial and parallel floating-point sums.
+        Transfer(fine, coarse, 0, 2, restrictRow);
+        Transfer(fine, coarse, 1, 4, restrictRow);
+        Transfer(fine, coarse, 3, 4, restrictRow);
         Cycle(level + 1);
-        Transfer(fine, coarse, [&](int, int, int i, int j0, int j1, int dx, double wx, double wy) {
+        Transfer(fine, coarse, 0, 1, [&](int, int, int i, int j0, int j1, int dx, double wx, double wy) {
             const auto &v = coarse.value;
             fine.value[i] += (1 - wy) * ((1 - wx) * v[j0] + wx * v[j0 + dx])
                            + wy * ((1 - wx) * v[j1] + wx * v[j1 + dx]);
         });
 
-        fine.Smooth(true);
+        Smooth(fine, true);
     }
 
+    RowExecutor executor_ = nullptr;
     int width_ = 0, height_ = 0;
     const std::vector<unsigned char> *foreground_ = nullptr;
     mutable std::vector<Level> levels_;
