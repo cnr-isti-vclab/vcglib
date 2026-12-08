@@ -650,9 +650,8 @@ res.as.Dump(stdout);
 	 * Preconditions: fix is set and was initialized with A2Mesh::init() (unit vertex
 	 * and face normals, border flags, bbox); faceIndex was built over fix->face and is
 	 * not modified during the call; mov is set. The search region is fix's bbox
-	 * grown by ap.MinDistAbs*1.1, the margin initFix() asks of the grid: samples
-	 * outside it are never matched. (GridStaticPtr::Set() recomputes the grid's
-	 * bbox and drops that margin, so the grid overload actually uses fix's bbox.)
+	 * grown by ap.MinDistAbs*1.1, the same box initFix() gives the grid: samples
+	 * outside it are never matched.
 	 *
 	 * @param in        starting transformation bringing mov onto fix
 	 * @param faceIndex spatial index over the faces of fix
@@ -933,27 +932,38 @@ res.as.Dump(stdout);
 		return true;
 	}
 
+	/** Fill the vertex grid u with the vertices of fm, for align() on point clouds.
+
+	The grid box is fm->bbox grown by pp.MinDistAbs*1.1, the largest distance an
+	ICP query searches, so a moving sample lying just outside the fixed mesh's box
+	still finds its closest vertex. The box is passed to GridStaticPtr::Set()
+	explicitly: Set() without a box recomputes it from the objects and would drop
+	the margin. The grid has about as many cells as fm has vertices;
+	preferredGridSize is ignored and kept for source compatibility.
+	*/
 	static inline bool InitFixVert(
 			A2Mesh *fm,
 			AlignPair::Param &pp,
 			A2GridVert &u,
-			int preferredGridSize=0)
+			int /*preferredGridSize*/=0)
 	{
 		Box3d bb2 = fm->bbox;
-		double minDist = pp.MinDistAbs*1.1;
-		//the bbox of the grid should be enflated of the mindist used in the ICP search
+		const double minDist = pp.MinDistAbs*1.1;
 		bb2.Offset(Point3d(minDist, minDist, minDist));
-
-		u.SetBBox(bb2);
-
-		//Inserisco la src nella griglia
-		if (preferredGridSize == 0)
-			preferredGridSize = int(fm->vert.size())*pp.UGExpansionFactor;
-		u.Set(fm->vert.begin(), fm->vert.end());//, PreferredGridSize);
-		printf("UG %i %i %i\n", u.siz[0], u.siz[1], u.siz[2]);
+		u.Set(fm->vert.begin(), fm->vert.end(), bb2);
 		return true;
 	}
 
+	/** Fill the face grid u with the faces of fm, for align() on meshes.
+
+	The grid box is fm->bbox grown by pp.MinDistAbs*1.1, the largest distance an
+	ICP query searches, so a moving sample lying just outside the fixed mesh's box
+	still finds its closest face. The box is passed to GridStaticPtr::Set()
+	explicitly: Set() without a box recomputes it from the faces and would drop
+	the margin. The grid has preferredGridSize cells, or
+	faces*pp.UGExpansionFactor when it is 0.
+	Also initializes the face marks the grid query uses.
+	*/
 	static inline bool initFix(
 			A2Mesh *fm,
 			AlignPair::Param &pp,
@@ -963,18 +973,12 @@ res.as.Dump(stdout);
 		tri::InitFaceIMark(*fm);
 
 		Box3d bb2 = fm->bbox;
-		//	double MinDist= fm->bbox.Diag()*pp.MinDistPerc;
-		double minDist = pp.MinDistAbs*1.1;
-		//gonfio della distanza utente il BBox della seconda mesh
+		const double minDist = pp.MinDistAbs*1.1;
 		bb2.Offset(Point3d(minDist, minDist, minDist));
 
-		u.SetBBox(bb2);
-
-		//Inserisco la src nella griglia
 		if (preferredGridSize == 0)
 			preferredGridSize = int(fm->face.size())*pp.UGExpansionFactor;
-		u.Set(fm->face.begin(), fm->face.end(), preferredGridSize);
-		printf("UG %i %i %i\n", u.siz[0], u.siz[1], u.siz[2]);
+		u.Set(fm->face.begin(), fm->face.end(), bb2, preferredGridSize);
 		return true;
 	}
 
