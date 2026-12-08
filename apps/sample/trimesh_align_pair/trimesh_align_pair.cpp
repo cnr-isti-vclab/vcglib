@@ -64,10 +64,6 @@ class MyMesh :
 using namespace vcg;
 using namespace std;
 
-std::vector<vcg::Point3d>* vcg::PointMatchingScale::fix;
-std::vector<vcg::Point3d>* vcg::PointMatchingScale::mov;
-vcg::Box3d vcg::PointMatchingScale::b;
-
 int main(int argc,char ** argv)
 {
 	if(argc<3) {

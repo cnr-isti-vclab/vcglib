@@ -45,94 +45,93 @@ struct RotoTranslation
 	}
 };
 
+/**
+ * Least-squares fits of a uniform scaling, alone or with a rototranslation, that
+ * brings a set of moving points onto their fixed partners, minimized numerically
+ * with NEWUOA. Every call works on its arguments only (no static state), so
+ * concurrent calls from different threads are safe.
+ */
 class PointMatchingScale {
-private:
-	static std::vector<vcg::Point3d> *fix;
-	static std::vector<vcg::Point3d> *mov;
-	static vcg::Box3d b;
-
 public:
 	/**
 	 * Compute a scaling transformation that bring PMov point as close as possible to Pfix
+	 * Pfix[i] is the partner of Pmov[i]; the scaling is centered on the center of
+	 * Pmov's bounding box, so res = translate(c*(1-s)) * scale(s).
 	 */
 	static void computeScalingMatchMatrix(
 			vcg::Matrix44d &res,
 			std::vector<vcg::Point3d> &Pfix,
 			std::vector<vcg::Point3d> &Pmov)
 	{
-		fix = &Pfix;
-		mov = &Pmov;
-		b.SetNull();
-		for(std::vector<vcg::Point3d>::iterator i = Pmov.begin(); i != Pmov.end(); ++i)
-			b.Add(*i);
+		const vcg::Point3d c = movCenter(Pmov);
+		auto errorScale = [&](int n, double *x) {
+			assert(n==1); (void)n;
+			double dist = 0;
+			for (size_t i = 0; i < Pmov.size(); ++i)
+				dist += vcg::SquaredDistance((Pmov[i]-c)*(*x)+c, Pfix[i]);
+			return dist;
+		};
 
 		double scale = 1.0;
 		min_newuoa(1,&scale,errorScale);
 
-		res.SetTranslate( b.Center()*(1.0-scale));
+		res.SetTranslate( c*(1.0-scale));
 		res[0][0] = res[1][1] = res[2][2] = scale;
 	}
 
 	/**
 	 * Compute a rototranslation + scaling transformation that bring PMov point as close as possible to Pfix
+	 * Pfix[i] is the partner of Pmov[i]. res = R * S, where S scales by s about the
+	 * center of Pmov's bounding box and R is the rototranslation (Euler angles plus
+	 * translation, see RotoTranslation) found together with s.
 	 */
 	static void computeRotoTranslationScalingMatchMatrix(
 			vcg::Matrix44d &res,
 			std::vector<vcg::Point3d> &Pfix,
 			std::vector<vcg::Point3d> &Pmov)
 	{
-		fix = &Pfix;
-		mov = &Pmov;
-		b.SetNull();
-		for(std::vector<vcg::Point3d>::iterator i = Pmov.begin(); i != Pmov.end(); ++i)
-			b.Add(*i);
+		const vcg::Point3d c = movCenter(Pmov);
+		auto errorRotoTranslationScale = [&](int n, double *x) {
+			assert(n==7); (void)n;
+			vcg::Matrix44d m;
+			toRotoTranslation(x+1, m);
+			double dist = 0;
+			for (size_t i = 0; i < Pmov.size(); ++i)
+				dist += vcg::SquaredDistance(m*((Pmov[i]-c)*(x[0])+c), Pfix[i]);
+			return dist;
+		};
 
 		double x[7]={1.0,0.0,0.0,0.0,0.0,0.0,0.0};
 		min_newuoa(7,&x[0],errorRotoTranslationScale);
 
 		// rtm = rototranslation
-		RotoTranslation<double> rt;
 		vcg::Matrix44d rtm;
-		for (unsigned int i = 0; i < 6; ++i)
-			rt._v[i] = x[i+1];
-		rt.toMatrix(rtm);
+		toRotoTranslation(x+1, rtm);
 
 		// res= scaling w.r.t. barycenter
-		res.SetTranslate( b.Center()*(1.0-x[0]));
+		res.SetTranslate( c*(1.0-x[0]));
 		res[0][0] = res[1][1] = res[2][2] = x[0];
 		res = rtm*res;
 	}
 
-	static double errorScale(int n, double *x)
+private:
+	/// Center of the bounding box of pts: the fixed point of the fitted scaling.
+	static vcg::Point3d movCenter(const std::vector<vcg::Point3d> &pts)
 	{
-		assert(n==1); (void)n;
-		double dist = 0;
-		std::vector<vcg::Point3d>::iterator i = mov->begin();
-		std::vector<vcg::Point3d>::iterator ifix = fix->begin();
-		for(; i !=  mov->end(); ++i,++ifix)
-			dist += vcg::SquaredDistance(((*i)-b.Center())*(*x)+b.Center() , *ifix);
-
-		return dist;
+		vcg::Box3d b;
+		for (const vcg::Point3d &p : pts)
+			b.Add(p);
+		return b.Center();
 	}
 
-	static double errorRotoTranslationScale(int n, double *x) {
-		assert(n==7); (void)n;
-		double dist = 0;
-		std::vector<vcg::Point3d>::iterator i = mov->begin();
-		std::vector<vcg::Point3d>::iterator ifix = fix->begin();
-
+	/// Builds into m the rototranslation of the six NEWUOA unknowns v (three Euler angles, then the translation).
+	static void toRotoTranslation(const double *v, vcg::Matrix44d &m)
+	{
 		RotoTranslation<double> rt;
-		vcg::Matrix44d m;
 		for (unsigned int i = 0; i < 6; ++i)
-			rt._v[i] = x[i+1];
+			rt._v[i] = v[i];
 		rt.toMatrix(m);
-
-		for(; i !=  mov->end(); ++i,++ifix) {
-			dist += vcg::SquaredDistance(	 m*(((*i)-b.Center())*(x[0])+b.Center()),*ifix);
-		}
-		return dist;
 	}
-
 };
 
 }

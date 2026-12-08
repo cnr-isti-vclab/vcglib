@@ -452,13 +452,18 @@ public:
 		return true;
 	}
 
+	/**
+	 * Keeps at most sampleNum vertices of vert (it is shrunk in place), chosen so
+	 * that their normals are as evenly spread as possible: vertices are bucketed by
+	 * normal over a Fibonacci sphere of directions, then a bucket is drawn at random
+	 * and an unused vertex is drawn from it, until enough are chosen. Small tilted
+	 * regions are therefore sampled even when flat ones dominate the vertex count.
+	 * Uses myrnd; prints nothing (it can run once per ICP call, thousands of times).
+	 */
 	bool SampleMovVertNormalEqualized(std::vector<A2Vertex> &vert, int sampleNum)
 	{
 		std::vector<Point3d> NV;
-		if (NV.size() == 0) {
-			GenNormal<double>::Fibonacci(30, NV);
-			printf("Generated %i normals\n", int(NV.size()));
-		}
+		GenNormal<double>::Fibonacci(30, NV);
 		// Bucket vector dove, per ogni normale metto gli indici
 		// dei vertici ad essa corrispondenti
 		std::vector<std::vector <int> > BKT(NV.size());
@@ -496,6 +501,8 @@ public:
 	It uses two parameters
 	MaxPointNum an (unused) hard limit on the number of points that are chosen
 	MinPointNum the minimum number of points that have to be chosen to be usable
+	When fewer than MinPointNum survive, all four vectors are cleared and it returns
+	false; it prints nothing, the caller reports TOO_FEW_POINTS.
 	*/
 	inline bool choosePoints(
 		std::vector<Point3d> &ps, // vertici corrispondenti su fix (rossi)
@@ -536,7 +543,6 @@ public:
 		opt.resize(fnd);
 
 		if ((int)ps.size() < ap.MinPointNum){
-			printf("Troppi pochi punti!\n");
 			ps.clear();
 			ns.clear();
 			pt.clear();
@@ -544,6 +550,46 @@ public:
 			return false;
 		}
 		return true;
+	}
+
+	/// Outcome of matching one moving sample to the fixed mesh in the ICP loop.
+	enum MatchOutcome {
+		MATCH_ACCEPTED, ///< a valid pair: the sample is used to compute the transformation
+		MATCH_TOO_FAR,  ///< nothing on fix within the current search distance
+		MATCH_REJECTED  ///< a partner was found but discarded (normal angle, mesh border); already counted in the IterInfo
+	};
+
+	/**
+	 * Decides whether closestPoint, the point of face f closest to a moving sample of
+	 * unit normal movNormal, is a valid partner for it. It is rejected when the face
+	 * normal deviates from movNormal by more than ap.MaxAngleRad (cosAngleThr is its
+	 * cosine), or when it lies on a border edge of fix, where the closest point is
+	 * rarely a true correspondence. Increments ii.AngleDiscarded or ii.BorderDiscarded
+	 * on rejection; on acceptance sets closestNormal to the face normal.
+	 * f must have a unit normal and valid border flags (see A2Mesh::init()).
+	 */
+	static inline MatchOutcome checkFaceMatch(
+			A2Face *f,
+			const Point3d &closestPoint,
+			const Point3d &movNormal,
+			double cosAngleThr,
+			Point3d &closestNormal,
+			Stat::IterInfo &ii)
+	{
+		if (movNormal.dot(f->N()) < cosAngleThr) {
+			ii.AngleDiscarded++;
+			return MATCH_REJECTED;
+		}
+		Point3d ip;
+		InterpolationParameters<A2Face, double>(*f, f->N(), closestPoint, ip);
+		const double IP_EPS = 0.00001;
+		// If ip[i] == 0 it means that we are on the edge opposite to i
+		if ((fabs(ip[0]) <= IP_EPS && f->IsB(1)) || (fabs(ip[1]) <= IP_EPS && f->IsB(2)) || (fabs(ip[2]) <= IP_EPS && f->IsB(0))) {
+			ii.BorderDiscarded++;
+			return MATCH_REJECTED;
+		}
+		closestNormal = f->N();
+		return MATCH_ACCEPTED;
 	}
 
 /*
@@ -588,6 +634,58 @@ res.as.Dump(stdout);
 		return ret;
 	}
 
+	/**
+	 * ICP of the samples in mov against the faces of fix, searched through any face
+	 * spatial index with the GridStaticPtr query
+	 *   GetClosest(pointDistFunctor, marker, point, maxDist, dist, closestPoint):
+	 * a GridStaticPtr over fix->face, or a KdTreeFace, which needs far less memory
+	 * than a uniform grid on meshes with millions of faces.
+	 *
+	 * Unlike the grid overload it marks no face (it uses tri::EmptyTMark), so it
+	 * writes nothing shared with other calls: several AlignPair objects, each with its
+	 * own mov samples and myrnd, can align concurrently against one fix mesh and one
+	 * index. Patch-wise non-rigid registration relies on this, running one ICP per
+	 * patch in parallel.
+	 *
+	 * Preconditions: fix is set and was initialized with A2Mesh::init() (unit vertex
+	 * and face normals, border flags, bbox); faceIndex was built over fix->face and is
+	 * not modified during the call; mov is set. The search region is fix's bbox
+	 * grown by ap.MinDistAbs*1.1, the margin initFix() asks of the grid: samples
+	 * outside it are never matched. (GridStaticPtr::Set() recomputes the grid's
+	 * bbox and drops that margin, so the grid overload actually uses fix's bbox.)
+	 *
+	 * @param in        starting transformation bringing mov onto fix
+	 * @param faceIndex spatial index over the faces of fix
+	 * @param res       filled as by the grid overload: Tr, the matched pairs (Pfix,
+	 *                  Nfix, and Pmov, Nmov before the transformation), the distance
+	 *                  histogram, per-iteration statistics, err and status
+	 * @return true on success; on failure false, with the reason in res.status
+	 */
+	template <class FaceIndex>
+	bool align(const Matrix44d &in, FaceIndex &faceIndex, Result &res)
+	{
+		res.ap = ap;
+		Box3d fixbox = fix->bbox;
+		const double margin = ap.MinDistAbs * 1.1;
+		fixbox.Offset(Point3d(margin, margin, margin));
+		const double cosAngleThr = cos(ap.MaxAngleRad);
+		tri::EmptyTMark<A2Mesh> marker;
+		face::PointDistanceBaseFunctor<double> distFunctor;
+		auto findMatch = [&](const Point3d &p, const Point3d &n, double maxd, double &error,
+		                     Point3d &closestPoint, Point3d &closestNormal, Stat::IterInfo &ii) {
+			A2Mesh::FacePointer f = faceIndex.GetClosest(distFunctor, marker, p, maxd, error, closestPoint);
+			if (f == nullptr || error >= maxd)
+				return MATCH_TOO_FAR;
+			return checkFaceMatch(f, closestPoint, n, cosAngleThr, closestNormal, ii);
+		};
+
+		bool ret = icpLoop(findMatch, fixbox, in, res.Tr, res.Pfix, res.Nfix, res.Pmov, res.Nmov, res.H, res.as);
+
+		res.err = res.as.lastPcl50();
+		res.status = status;
+		return ret;
+	}
+
 	double abs2Perc(double val, Box3d bb) const
 	{
 		return val/bb.Diag();
@@ -598,20 +696,17 @@ res.as.Dump(stdout);
 		return val*bb.Diag();
 	}
 
-/************************************************************************************
-Versione Vera della Align a basso livello.
-
-Si assume che la mesh fix sia gia' stata messa nella ug u con le debite trasformazioni.
-in
-
-************************************************************************************/
-
 	/**
-	The Main ICP alignment Function:
+	The Main ICP alignment Function, over uniform grids:
 	It assumes that:
 	we have two meshes:
 	- Fix the mesh that does not move and stays in the spatial indexing structure.
 	- Mov the mesh we 'move' e.g. the one for which we search the transforamtion.
+
+	If the face grid u is empty, fix is treated as a point cloud and searched through
+	the vertex grid uv (filled by InitFixVert()); otherwise through u (filled by
+	initFix()). Face queries mark the faces of fix, so two calls must not share fix
+	at the same time: the FaceIndex overload above has no such limit.
 
 	requires normalize normals for vertices AND faces
 	*/
@@ -627,6 +722,66 @@ in
 			Histogramf &h,
 			Stat &as)
 	{
+		const bool useVertices = u.Empty();
+		const Box3d fixbox = useVertices ? uv.bbox : u.bbox;
+		const double cosAngleThr = cos(ap.MaxAngleRad);
+		auto findMatch = [&](const Point3d &p, const Point3d &n, double maxd, double &error,
+		                     Point3d &closestPoint, Point3d &closestNormal, Stat::IterInfo &ii) {
+			if (useVertices) {  // using the point cloud grid
+				A2Mesh::VertexPointer vp = tri::GetClosestVertex(*fix, uv, p, maxd, error);
+				if (error >= maxd)
+					return MATCH_TOO_FAR;
+				if (n.dot(vp->N()) < cosAngleThr) {
+					ii.AngleDiscarded++;
+					return MATCH_REJECTED;
+				}
+				closestPoint = vp->P();
+				closestNormal = vp->N();
+				return MATCH_ACCEPTED;
+			}
+			// using the standard faces and grid
+			A2Mesh::FacePointer f = vcg::tri::GetClosestFaceBase<vcg::AlignPair::A2Mesh, vcg::AlignPair::A2Grid >(*fix, u, p, maxd, error, closestPoint);
+			if (error >= maxd)
+				return MATCH_TOO_FAR;
+			return checkFaceMatch(f, closestPoint, n, cosAngleThr, closestNormal, ii);
+		};
+		return icpLoop(findMatch, fixbox, in, out, pfix, nfix, opmov, onmov, h, as);
+	}
+
+	/**
+	 * The ICP iterations shared by both align() overloads, which differ only in how a
+	 * moving sample finds its partner on fix. findMatch is called as
+	 *   MatchOutcome findMatch(const Point3d &p, const Point3d &n, double maxDist,
+	 *                          double &dist, Point3d &closestPoint,
+	 *                          Point3d &closestNormal, Stat::IterInfo &ii)
+	 * with p and n the sample position and unit normal under the current
+	 * transformation and maxDist the current search distance; on MATCH_ACCEPTED it
+	 * has set dist, closestPoint and closestNormal, on MATCH_REJECTED it has counted
+	 * the reason in ii. Samples outside fixbox, or too far from fix in three
+	 * iterations, are dropped for good.
+	 *
+	 * Each iteration matches up to ap.SampleNum samples, keeps the pairs below the
+	 * ap.PassHiFilter percentile (choosePoints), fits a rigid or similarity transform
+	 * (ap.MatchMode) and composes it into out; the search distance shrinks with
+	 * ap.ReduceFactorPerc. It stops after ap.MaxIterNum iterations, when the median
+	 * distance is below ap.TrgDistAbs, or when it has not decreased over
+	 * ap.EndStepNum iterations. The outputs are those of the grid align().
+	 * @return false with status TOO_FEW_POINTS, UNKNOWN_MODE, TOO_MUCH_SCALE (rigid
+	 * mode only) or TOO_MUCH_SHEAR; true with status SUCCESS otherwise.
+	 */
+	template <class MatchFunctor>
+	bool icpLoop(
+			MatchFunctor &findMatch,
+			const Box3d &fixbox,
+			const Matrix44d &in,
+			Matrix44d &out,
+			std::vector<Point3d> &pfix,
+			std::vector<Point3d> &nfix,
+			std::vector<Point3d> &opmov,
+			std::vector<Point3d> &onmov,
+			Histogramf &h,
+			Stat &as)
+	{
 		std::vector<char> beyondCntVec;  // flag vector to set the movverts that we should not use
 		                                 // every time that a vertex is at a distance beyound max dist, its counter is incremented;
 		                                 // movverts that has been discarded more than MaxCntDist times will not be considered anymore
@@ -635,17 +790,12 @@ in
 		std::vector< Point3d > movnorm;
 		std::vector<Point3d> pmov;       // vertices chosen after the transformation
 		status = SUCCESS;
-		int tt0 = clock();
 
 		out = in;
 
 		int i;
 
-		double cosAngleThr = cos(ap.MaxAngleRad);
 		double startMinDist = ap.MinDistAbs;
-		int tt1 = clock();
-		int ttsearch = 0;
-		int ttleast = 0;
 		int nc = 0;
 		as.clear();
 		as.StartTime = clock();
@@ -663,49 +813,20 @@ in
 			pmov.clear();
 			opmov.clear();
 			onmov.clear();
-			int tts0 = clock();
 			ii.MinDistAbs = startMinDist;
 			int LocSampleNum = std::min(ap.SampleNum, int(movvert.size()));
-			Box3d fixbox;
-			if (u.Empty())
-				fixbox = uv.bbox;
-			else
-				fixbox = u.bbox;
 			for (i = 0; i < LocSampleNum; ++i) {
 				if (beyondCntVec[i] < maxBeyondCnt) {
 					if (fixbox.IsIn(movvert[i])) {
 						double error = startMinDist;
 						Point3d closestPoint, closestNormal;
-						double maxd = startMinDist;
 						ii.SampleTested++;
-						if (u.Empty()) {  // using the point cloud grid 
-							A2Mesh::VertexPointer vp = tri::GetClosestVertex(*fix, uv, movvert[i], maxd, error);
-							if (error >= startMinDist) {
-								ii.DistanceDiscarded++; ++beyondCntVec[i]; continue;
-							}
-							if (movnorm[i].dot(vp->N()) < cosAngleThr) {
-								ii.AngleDiscarded++; continue;
-							}
-							closestPoint = vp->P();
-							closestNormal = vp->N();
+						const MatchOutcome outcome = findMatch(movvert[i], movnorm[i], startMinDist, error, closestPoint, closestNormal, ii);
+						if (outcome == MATCH_TOO_FAR) {
+							ii.DistanceDiscarded++; ++beyondCntVec[i]; continue;
 						}
-						else {			// using the standard faces and grid
-							A2Mesh::FacePointer f = vcg::tri::GetClosestFaceBase<vcg::AlignPair::A2Mesh, vcg::AlignPair::A2Grid >(*fix, u, movvert[i], maxd, error, closestPoint);
-							if (error >= startMinDist) {
-								ii.DistanceDiscarded++; ++beyondCntVec[i]; continue;
-							}
-							if (movnorm[i].dot(f->N()) < cosAngleThr) {
-								ii.AngleDiscarded++; continue;
-							}
-							Point3d ip;
-							InterpolationParameters<A2Face, double>(*f, f->N(), closestPoint, ip);
-							const double IP_EPS = 0.00001;
-							// If ip[i] == 0 it means that we are on the edge opposite to i
-							if ((fabs(ip[0]) <= IP_EPS && f->IsB(1)) || (fabs(ip[1]) <= IP_EPS && f->IsB(2)) || (fabs(ip[2]) <= IP_EPS && f->IsB(0))){
-								ii.BorderDiscarded++;  continue;
-							}
-							closestNormal = f->N();
-						}
+						if (outcome == MATCH_REJECTED)
+							continue;
 						// The sample was accepted. Store it.
 						pmov.push_back(movvert[i]);
 						opmov.push_back((*mov)[i].P());
@@ -720,8 +841,6 @@ in
 					}
 				}
 			} // End for each pmov
-			int tts1 = clock();
-			printf("Found %d pairs\n",(int)pfix.size());
 			if (!choosePoints(pfix, nfix, pmov, opmov, ap.PassHiFilter, h)) {
 				if (int(pfix.size()) < ap.MinPointNum){
 					status = TOO_FEW_POINTS;
@@ -745,22 +864,11 @@ in
 				return false;
 			}
 
-			//double sum_before=0;
-			//double sum_after=0;
-			//for(unsigned int iii=0;iii<pfix.size();++iii){
-			//	sum_before+=Distance(pfix[iii], out*OPmov[iii]);
-			//	sum_after+=Distance(pfix[iii], newout*OPmov[iii]);
-			//}
-			//printf("Distance %f -> %f\n",sum_before/double(pfix.size()),sum_after/double(pfix.size()) ) ;
-
 			// the following tuns will use as a initial transformation, the one that has been just found.
 			// in the next loops the starting matrix will be this one.
 			out = newout * out;
 
 			assert(pfix.size() == pmov.size());
-			int tts2 = clock();
-			ttsearch += tts1 - tts0;
-			ttleast += tts2 - tts1;
 			ii.pcl50 = h.Percentile(.5);
 			ii.pclhi = h.Percentile(float(ap.PassHiFilter));
 			ii.AVG = h.Avg();
@@ -773,14 +881,12 @@ in
 			// We use 5 times the <ReduceFactor> percentile of the found points.
 			if (ap.ReduceFactorPerc<1)
 				startMinDist = std::max(ap.MinDistAbs*ap.MinMinDistPerc, std::min(startMinDist, 5.0*h.Percentile(float(ap.ReduceFactorPerc))));
-			//as.dump(stderr);
 		} while (
 				nc <= ap.MaxIterNum &&
 				h.Percentile(.5) > ap.TrgDistAbs &&
 				(nc<ap.EndStepNum + 1 || !as.stable(ap.EndStepNum)) );
 
 		/**************** END ICP LOOP ****************/
-		int tt2 = clock();
 		out[3][0] = 0; out[3][1] = 0; out[3][2] = 0; out[3][3] = 1;
 		Matrix44d ResCopy = out;
 		Point3d scv, shv, rtv, trv;
@@ -793,11 +899,6 @@ in
 			status = TOO_MUCH_SHEAR;
 			return false;
 		}
-		printf("Grid %i %i %i - fn %i\n", u.siz[0], u.siz[1], u.siz[2], fix->fn);
-		printf("Init %8.3f Loop %8.3f Search %8.3f least sqrt %8.3f\n",
-		float(tt1 - tt0) / CLOCKS_PER_SEC, float(tt2 - tt1) / CLOCKS_PER_SEC,
-		float(ttsearch) / CLOCKS_PER_SEC, float(ttleast) / CLOCKS_PER_SEC);
-
 		return true;
 	}
 
