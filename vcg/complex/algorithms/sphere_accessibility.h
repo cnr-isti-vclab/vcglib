@@ -38,7 +38,8 @@ from the side its normal points to without containing any other part of the surf
 
 The surface is represented by the face barycenters, and the sphere is tangent to each face at
 its barycenter, its radius found with Miller's tangent-sphere formula. Small values mark narrow
-concavities and crevices; faces that nothing limits get the bounding-box diagonal. The result is
+concavities and crevices. The radius is capped at a maximum, the bounding-box diagonal unless
+the caller gives a smaller one: faces that nothing limits within it get the cap. The result is
 a length in the units of the mesh coordinates, written to face quality.
 
 - ComputeLocal() looks only at the barycenters within a few face rings (6 by default): fast, and an upper bound on
@@ -98,7 +99,7 @@ static void NeighboringFaceCentersBF(FaceType &f, std::vector<Point3f> &centers,
 
 /** \brief Local sphere accessibility of one face: the smallest tangent radius, by
     TangentSphereRadius_Miller(), over the barycenters of the faces within \a ringNum face rings
-    of \a f (rings are walked through FF adjacency), capped at the bounding-box diagonal.
+    of \a f (rings are walked through FF adjacency), capped at \a maxRadius.
 
     Seeing only a subset of the barycenters, it is never below the global value, and it is the
     upper bound ComputeGlobal() starts from. More rings see farther, so the value can only drop
@@ -108,17 +109,19 @@ static void NeighboringFaceCentersBF(FaceType &f, std::vector<Point3f> &centers,
     \param f       the face; its normal must be unit length
     \param m       the mesh \a f belongs to, with FF adjacency, per-face mark and an up-to-date
                    bounding box; the face marks are overwritten
-    \param ringNum number of face rings searched around \a f
+    \param ringNum   number of face rings searched around \a f
+    \param maxRadius the cap, in the units of the mesh coordinates; 0 or less means the
+                     bounding-box diagonal
     \return the radius, in the units of the mesh coordinates
 */
-static float ComputeLocal(FaceType &f, MeshType &m, int ringNum = 6)
+static float ComputeLocal(FaceType &f, MeshType &m, int ringNum = 6, float maxRadius = 0)
 {
   Point3f faceCenter = Barycenter(f);
   Point3f faceNormal = f.N();
   // Collect centers of the neighboring faces
   std::vector<Point3f> neighborCenters;
   NeighboringFaceCentersBF(f, neighborCenters, m, ringNum);
-  float minRadius = m.bbox.Diag();
+  float minRadius = maxRadius > 0 ? maxRadius : m.bbox.Diag();
 
   for(auto &neighborCenter : neighborCenters)
   {
@@ -140,8 +143,9 @@ static float ComputeLocal(FaceType &f, MeshType &m, int ringNum = 6)
     1e-5 relative was measured to move it by more than 2x.
 
     \param f       the face; its normal must be unit length
-    \param m       the mesh \a f belongs to; compact, with an up-to-date bounding box
-    \param upper   an upper bound on the result; it is also capped at the bounding-box diagonal
+    \param m       the mesh \a f belongs to; compact
+    \param upper   an upper bound on the result, and its cap: a face that no barycenter limits
+                   below it gets \a upper
     \param tree    kd-tree over \a centers
     \param centers one vertex per face of \a m, at its barycenter, in the same order as m.face
     \param pq      scratch queue, reused across calls to avoid reallocating it
@@ -155,7 +159,6 @@ static float ComputeGlobalFace(FaceType &f, MeshType &m, float upper, KdTree<flo
   const int self = int(tri::Index(m, f));
   const Point3f faceCenter = Barycenter(f);
   const Point3f faceNormal = f.N();
-  const float maxRadius = m.bbox.Diag();
   // Tangent radius of the barycenter nearest to the center of the sphere of radius r,
   // skipping the face's own barycenter, which always lies on that sphere.
   auto candidate = [&](float r) {
@@ -165,9 +168,10 @@ static float ComputeGlobalFace(FaceType &f, MeshType &m, float upper, KdTree<flo
     float d2 = std::numeric_limits<float>::max();
     for (int k = 0; k < pq.getNofElements(); ++k)
       if (pq.getIndex(k) != self && pq.getWeight(k) < d2) { d2 = pq.getWeight(k); idx = pq.getIndex(k); }
-    return idx < 0 ? maxRadius : TangentSphereRadius_Miller(faceCenter, faceNormal, centers.vert[idx].cP());
+    return idx < 0 ? std::numeric_limits<float>::max()
+                   : TangentSphereRadius_Miller(faceCenter, faceNormal, centers.vert[idx].cP());
   };
-  float r = std::min(upper, maxRadius);
+  float r = upper;
   float rp = candidate(r);
   while (rp < r) {   // a barycenter is inside: shrink to it
     r = rp;
@@ -177,19 +181,20 @@ static float ComputeGlobalFace(FaceType &f, MeshType &m, float upper, KdTree<flo
 }
 
 /** \brief Local sphere accessibility of every face, stored in face quality: see
-    ComputeLocal(FaceType &, MeshType &, int).
+    ComputeLocal(FaceType &, MeshType &, int, float).
 
     Preconditions: the mesh is compact, with FF adjacency, per-face mark and quality, unit face
     normals and an up-to-date bounding box.
-    \param ringNum number of face rings searched around each face
+    \param ringNum   number of face rings searched around each face
+    \param maxRadius the cap; 0 or less means the bounding-box diagonal
 */
-static void ComputeLocal(MeshType &m, int ringNum = 6)
+static void ComputeLocal(MeshType &m, int ringNum = 6, float maxRadius = 0)
 {
   tri::RequireCompactness(m);
   
   for(auto &f : m.face)
   {
-    f.Q() = ComputeLocal(f, m, ringNum);
+    f.Q() = ComputeLocal(f, m, ringNum, maxRadius);
   }
 }
 
@@ -197,16 +202,20 @@ static void ComputeLocal(MeshType &m, int ringNum = 6)
 /** \brief Global sphere accessibility of every face, stored in face quality: see ComputeGlobalFace().
 
     Computes ComputeLocal() first and uses it as the starting upper bound of each face's search,
-    so the result is never above the local one and the two share the same cap, the bounding-box
-    diagonal, on faces that no barycenter limits.
+    so the result is never above the local one and the two share the same cap, \a maxRadius, on
+    faces that no barycenter limits within it. A smaller cap is also faster: the search starts
+    from a smaller sphere, whose center the kd-tree query reaches sooner.
 
     Preconditions: the mesh is compact, has per-face FF adjacency, mark and quality, unit face
     normals and an up-to-date bounding box. Missing components throw MissingComponentException.
     \param cb    progress callback; returning false cancels, leaving the face quality partly written
-    \param stats optional counters
+    \param stats     optional counters
+    \param maxRadius the cap, in the units of the mesh coordinates; 0 or less means the
+                     bounding-box diagonal
     \return false if canceled through \a cb, true otherwise
 */
-static bool ComputeGlobal(MeshType &m, CallBackPos *cb = nullptr, Statistics *stats = nullptr)
+static bool ComputeGlobal(MeshType &m, CallBackPos *cb = nullptr, Statistics *stats = nullptr,
+                          float maxRadius = 0)
 {
   tri::RequireCompactness(m);
   tri::RequireFFAdjacency(m);
@@ -228,7 +237,7 @@ static bool ComputeGlobal(MeshType &m, CallBackPos *cb = nullptr, Statistics *st
     if (cb && i % 1024 == 0 && !cb(int(100 * i / faceNum), "Computing sphere accessibility"))
       return false;
     FaceType &f = m.face[i];
-    f.Q() = ComputeGlobalFace(f, m, ComputeLocal(f, m), tree, faceCentersMesh, pq, *stats);
+    f.Q() = ComputeGlobalFace(f, m, ComputeLocal(f, m, 6, maxRadius), tree, faceCentersMesh, pq, *stats);
   }
   return true;
 }
