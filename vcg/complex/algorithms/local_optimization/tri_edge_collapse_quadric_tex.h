@@ -49,7 +49,7 @@ public:
   bool		  PreserveBoundary;
   bool		  PreserveTopology;
   double	  QuadricEpsilon;
-  double	  QualityThr;
+  double	  QualityThr;       // collapses making faces of lower quality are penalized; 0 penalizes none
   bool	    QualityQuadric;
   bool    SafeHeapUpdate;
   double	  ScaleFactor;
@@ -363,7 +363,10 @@ class TriEdgeCollapseQuadricTex: public vcg::tri::TriEdgeCollapse< TriMeshType, 
 
 
       // All collapses involving triangles with quality larger than <QualityThr> have no penalty;
-      if(MinQual>pp->QualityThr) MinQual=pp->QualityThr;
+      // a threshold of 0 (or less) penalizes none, as in TriEdgeCollapseQuadric: clamping to it
+      // divided by 0 below and stopped the simplification short of its target.
+      if(pp->QualityThr<=0) MinQual=1;
+      else if(MinQual>pp->QualityThr) MinQual=pp->QualityThr;
       if(QuadErr<1e-15) QuadErr=1e-15; // Do not use zero quality penalties
 
       this->_priority = (ScalarType)(QuadErr / MinQual);  // the priority of collapses that create low quality triangles has a penalty (it is increased)

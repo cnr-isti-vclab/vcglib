@@ -97,7 +97,7 @@ public:
   bool      PreserveBoundary = false;
   double    QuadricEpsilon = 1e-15;
   bool      QualityCheck =true;
-  double    QualityThr =.3;     // Collapsed that generate faces with quality LOWER than this value are penalized. So higher the value -> better the quality of the accepted triangles
+  double    QualityThr =.3;     // Collapsed that generate faces with quality LOWER than this value are penalized. So higher the value -> better the quality of the accepted triangles; 0 penalizes none
   bool      QualityQuadric =false; // During the initialization manage all the edges as border edges adding a set of additional quadrics that are useful mostly for keeping face aspect ratio good.
   double    QualityQuadricWeight = 0.001f; // During the initialization manage all the edges as border edges adding a set of additional quadrics that are useful mostly for keeping face aspect ratio good.
   bool      QualityWeight=false;
@@ -385,7 +385,10 @@ public:
     
     assert(!math::IsNAN(QuadErr));
     // All collapses involving triangles with quality larger than <QualityThr> have no penalty;
-    if(newQual>pp->QualityThr) newQual=pp->QualityThr;
+    // a threshold of 0 (or less) penalizes none. Clamping to it made the divisor below 0, so
+    // every collapse cost infinity and the simplification stopped short of its target.
+    if(pp->QualityThr<=0) newQual=1;
+    else if(newQual>pp->QualityThr) newQual=pp->QualityThr;
     
     if(pp->NormalCheck){     
       // All collapses where the normal vary less than <NormalThr> (e.g. more than CosineThr)
