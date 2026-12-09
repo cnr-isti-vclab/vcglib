@@ -41,7 +41,7 @@ its barycenter, its radius found with Miller's tangent-sphere formula. Small val
 concavities and crevices; faces that nothing limits get the bounding-box diagonal. The result is
 a length in the units of the mesh coordinates, written to face quality.
 
-- ComputeLocal() looks only at the barycenters within 6 face rings: fast, and an upper bound on
+- ComputeLocal() looks only at the barycenters within a few face rings (6 by default): fast, and an upper bound on
   the global value.
 - ComputeGlobal() looks at every barycenter, through a kd-tree.
 
@@ -96,14 +96,28 @@ static void NeighboringFaceCentersBF(FaceType &f, std::vector<Point3f> &centers,
   }
 }
 
-// New version of FaceSphereAccessibility using Miller's tangent sphere radius method
-static float ComputeLocal(FaceType &f, MeshType &m)
+/** \brief Local sphere accessibility of one face: the smallest tangent radius, by
+    TangentSphereRadius_Miller(), over the barycenters of the faces within \a ringNum face rings
+    of \a f (rings are walked through FF adjacency), capped at the bounding-box diagonal.
+
+    Seeing only a subset of the barycenters, it is never below the global value, and it is the
+    upper bound ComputeGlobal() starts from. More rings see farther, so the value can only drop
+    as \a ringNum grows, at a cost that grows with the number of faces in the rings; with no ring
+    (\a ringNum 0) it is the cap.
+
+    \param f       the face; its normal must be unit length
+    \param m       the mesh \a f belongs to, with FF adjacency, per-face mark and an up-to-date
+                   bounding box; the face marks are overwritten
+    \param ringNum number of face rings searched around \a f
+    \return the radius, in the units of the mesh coordinates
+*/
+static float ComputeLocal(FaceType &f, MeshType &m, int ringNum = 6)
 {
   Point3f faceCenter = Barycenter(f);
   Point3f faceNormal = f.N();
   // Collect centers of the neighboring faces
   std::vector<Point3f> neighborCenters;
-  NeighboringFaceCentersBF(f, neighborCenters, m, 6);
+  NeighboringFaceCentersBF(f, neighborCenters, m, ringNum);
   float minRadius = m.bbox.Diag();
 
   for(auto &neighborCenter : neighborCenters)
@@ -162,13 +176,20 @@ static float ComputeGlobalFace(FaceType &f, MeshType &m, float upper, KdTree<flo
   return r;
 }
 
-static void ComputeLocal(MeshType &m)
+/** \brief Local sphere accessibility of every face, stored in face quality: see
+    ComputeLocal(FaceType &, MeshType &, int).
+
+    Preconditions: the mesh is compact, with FF adjacency, per-face mark and quality, unit face
+    normals and an up-to-date bounding box.
+    \param ringNum number of face rings searched around each face
+*/
+static void ComputeLocal(MeshType &m, int ringNum = 6)
 {
   tri::RequireCompactness(m);
   
   for(auto &f : m.face)
   {
-    f.Q() = ComputeLocal(f, m);
+    f.Q() = ComputeLocal(f, m, ringNum);
   }
 }
 
