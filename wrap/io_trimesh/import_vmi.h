@@ -107,6 +107,14 @@ namespace io {
     template <class MeshType, class A, class T>
     struct DerK:public T{
         typedef typename std::set<typename MeshType::PointerToAttribute >::iterator HWIte;
+        /** Adds to m the named attribute read from a VMI file, if A can hold it.
+            VoF selects the element: 0 per vertex, 1 per face, 2 per mesh. data holds the values
+            as ExporterVMI wrote them: s bytes each, packed, one per element of the mesh's vector
+            (deleted elements included) or a single one per mesh. If s equals sizeof(A) the
+            values are copied as they are; if it is smaller, each goes into a padded A and the
+            attribute records the padding; if it is larger, the next, larger type of the chain
+            is tried. Bytes are copied, never converted.
+        */
         template <int VoF>
         static void AddAttrib(MeshType &m, const char * name, unsigned int s, void * data){
             switch(VoF){
@@ -121,9 +129,12 @@ namespace io {
                             // padding
                             int padd = sizeof(A) - s;
                             typename MeshType::template PerVertexAttributeHandle<A> h = vcg::tri::Allocator<MeshType>::template AddPerVertexAttribute<A>(m,name);
+                            // The file packs the values s bytes apart (ExporterVMI writes SizeOf() per
+                            // element), so step through data by s, not by the padded sizeof(A): that
+                            // read past the end of the buffer for every element after the first.
                             for(unsigned int i  = 0; i < m.vert.size(); ++i){
                                 char * dest =  &((char*)(&h[i]))[0];
-                                memcpy( (void *)dest , (void*) &((A*)data)[i],s); // we don't want the type conversion
+                                memcpy( (void *)dest , (void*) ((char*)data + size_t(i)*s),s); // we don't want the type conversion
                             }
                             typename MeshType::PointerToAttribute pa;
                             pa._name = std::string(name);
@@ -139,9 +150,12 @@ namespace io {
                             T::template AddAttrib<0>(m,name,s,data);
                     break;
                     case 1:
+                        // Per face: this branch used to add a per-vertex attribute and copy
+                        // m.vert.size() values, so a face attribute came back on the vertices,
+                        // with as many values read as there are vertices.
                         if(s == sizeof(A)){
-                            typename MeshType::template PerVertexAttributeHandle<A> h = vcg::tri::Allocator<MeshType>::template AddPerVertexAttribute<A>(m,name);
-                            for(unsigned int i  = 0; i < m.vert.size(); ++i)
+                            typename MeshType::template PerFaceAttributeHandle<A> h = vcg::tri::Allocator<MeshType>::template AddPerFaceAttribute<A>(m,name);
+                            for(unsigned int i  = 0; i < m.face.size(); ++i)
                             memcpy((void*) &(h[i]), (void*) &((A*)data)[i],sizeof(A)); // we don't want the type conversion
                             }
                         else
@@ -149,9 +163,10 @@ namespace io {
                                 // padding
                                 int padd = sizeof(A) - s;
                                 typename MeshType::template PerFaceAttributeHandle<A> h = vcg::tri::Allocator<MeshType>::template AddPerFaceAttribute<A>(m,name);
+                                // Packed s bytes apart, as for the vertices above.
                                 for(unsigned int i  = 0; i < m.face.size(); ++i){
                                     char * dest =  &((char*)(&h[i]))[0];
-                                    memcpy( (void *)dest , (void*) &((A*)data)[i],s); // we don't want the type conversion
+                                    memcpy( (void *)dest , (void*) ((char*)data + size_t(i)*s),s); // we don't want the type conversion
                                 }
                                 typename MeshType::PointerToAttribute pa;
                                 pa._name = std::string(name);

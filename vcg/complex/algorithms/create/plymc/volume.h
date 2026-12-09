@@ -26,6 +26,9 @@
 
 #include "voxel.h"
 #include <vcg/space/index/grid_static_ptr.h>
+#include <limits>
+#include <stdexcept>
+#include <string>
 
 namespace vcg {
 
@@ -123,6 +126,11 @@ bool Verbose; // se true stampa un sacco di info in piu su logfp;
     Init(VV.AskedCells,VV.bbox,VV.div,VV.pos);
     }
 
+        /** Sizes the volume for bb with about `cells` voxels, split into _div subparts of which
+            _pos is the one allocated, and allocates its (empty) blocks of BLOCKSIDE()^3 voxels.
+            Throws std::runtime_error when the grid is so fine that its blocks cannot be indexed
+            by an int, rather than allocating a wrong size.
+        */
         void Init(_int64 cells, Box3x bb, Point3i _div=Point3i(1,1,1), Point3i _pos=Point3i(0,0,0))
     {
         Point3d voxdim;voxdim.Import(bb.max-bb.min);
@@ -151,8 +159,16 @@ bool Verbose; // se true stampa un sacco di info in piu su logfp;
         SetSubPart(_div,_pos);
         ssz=SubPartSafe.max-SubPartSafe.min;
         asz=ssz/BLOCKSIDE() + Point3i(1,1,1);
+        // The blocks are indexed by int (Pos, rpos), so their count must fit one. Computed in
+        // 64 bits: in int the product of a very fine grid wrapped around, rv got a wrong and
+        // smaller size, and the scan wrote past its end.
+        const long long blocks = (long long)asz[0]*asz[1]*asz[2];
+        if(asz[0]<=0 || asz[1]<=0 || asz[2]<=0 || blocks > std::numeric_limits<int>::max())
+            throw std::runtime_error("The volume grid is too fine: " + std::to_string(sz[0]) + " x " +
+                                     std::to_string(sz[1]) + " x " + std::to_string(sz[2]) +
+                                     " voxels. Use a larger voxel or split the volume into more subparts.");
         rv.clear();
-        rv.resize(asz[0]*asz[1]*asz[2]);
+        rv.resize(size_t(blocks));
         for(size_t i=0;i<rv.size();++i)
             rv[i].resize(0,VOX_TYPE::Zero());
         SetDim(bb);
