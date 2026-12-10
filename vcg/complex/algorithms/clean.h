@@ -274,6 +274,24 @@ public:
 		return deleted;
 	}
 
+	/** Counts the vertices that RemoveDuplicateVertex would delete: for each position shared
+	 *  by k live vertices (exactly equal coordinates, as there), k-1 of them.
+	 *  Faces meant to share a vertex but holding separate copies of it (a triangle soup, a
+	 *  patch cut loose from the surface) look closed in space yet are disconnected, and only
+	 *  this count tells the two apart. The mesh is not modified. O(n log n) in the vertices.
+	 *  @param m The mesh
+	 *  @return The number of duplicate vertices
+	 */
+	static int CountDuplicateVertex(const MeshType & m)
+	{
+		std::vector<CoordType> pos;
+		pos.reserve(m.vn);
+		for(ConstVertexIterator vi = m.vert.begin(); vi != m.vert.end(); ++vi)
+			if(!vi->IsD()) pos.push_back(vi->cP());
+		std::sort(pos.begin(), pos.end());
+		return int(pos.end() - std::unique(pos.begin(), pos.end()));
+	}
+
 	class SortedPair
 	{
 	public:
