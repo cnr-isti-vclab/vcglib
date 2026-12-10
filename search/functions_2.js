@@ -33,13 +33,14 @@ var searchData=
   ['countbitpolygons_30',['CountBitPolygons',['../classvcg_1_1tri_1_1Clean.html#a9c6c2bc10401f88e7696d510520769fe',1,'vcg::tri::Clean']]],
   ['countbitquads_31',['CountBitQuads',['../classvcg_1_1tri_1_1Clean.html#a92777843f15815542e06407a9d8909e7',1,'vcg::tri::Clean']]],
   ['countbittris_32',['CountBitTris',['../classvcg_1_1tri_1_1Clean.html#ab4862a684b7b901240f501c4df9c4b52',1,'vcg::tri::Clean']]],
-  ['countholes_33',['CountHoles',['../classvcg_1_1tri_1_1Clean.html#a88085bba68c40cd1d2094d266685a206',1,'vcg::tri::Clean']]],
-  ['countnonmanifoldedgeee_34',['CountNonManifoldEdgeEE',['../classvcg_1_1tri_1_1Clean.html#a54ddd14ad64357f21f4c536c8466b2fd',1,'vcg::tri::Clean']]],
-  ['countnonmanifoldedgeff_35',['CountNonManifoldEdgeFF',['../classvcg_1_1tri_1_1Clean.html#ac77246830c8a576a86f626de352a14b6',1,'vcg::tri::Clean']]],
-  ['countnonmanifoldvertexff_36',['CountNonManifoldVertexFF',['../classvcg_1_1tri_1_1Clean.html#afac8529f20577395f09511c6674a018c',1,'vcg::tri::Clean']]],
-  ['countsharedvertex_37',['CountSharedVertex',['../namespacevcg_1_1face.html#a2c8197481e4e2edaf12098ee2a0e0505',1,'vcg::face']]],
-  ['covariance_38',['Covariance',['../classvcg_1_1tri_1_1Inertia.html#a7c586c29444536302a0854ec47a5b1ac',1,'vcg::tri::Inertia']]],
-  ['cp_39',['cP',['../classvcg_1_1vertex_1_1Coord.html#a680ce33e0787f45ad26b6585c1d08461',1,'vcg::vertex::Coord']]],
-  ['cv0_40',['cV0',['../classvcg_1_1face_1_1VertexRef.html#a9c8f15c15ab46286062885ff16828a33',1,'vcg::face::VertexRef']]],
-  ['cylinder_41',['Cylinder',['../namespacevcg_1_1tri.html#ac41100fcf42fa94a0867119630720a33',1,'vcg::tri']]]
+  ['countduplicatevertex_33',['CountDuplicateVertex',['../classvcg_1_1tri_1_1Clean.html#a57a7f9b4a78909e0f1a52d7b6cb08a07',1,'vcg::tri::Clean']]],
+  ['countholes_34',['CountHoles',['../classvcg_1_1tri_1_1Clean.html#a88085bba68c40cd1d2094d266685a206',1,'vcg::tri::Clean']]],
+  ['countnonmanifoldedgeee_35',['CountNonManifoldEdgeEE',['../classvcg_1_1tri_1_1Clean.html#a54ddd14ad64357f21f4c536c8466b2fd',1,'vcg::tri::Clean']]],
+  ['countnonmanifoldedgeff_36',['CountNonManifoldEdgeFF',['../classvcg_1_1tri_1_1Clean.html#ac77246830c8a576a86f626de352a14b6',1,'vcg::tri::Clean']]],
+  ['countnonmanifoldvertexff_37',['CountNonManifoldVertexFF',['../classvcg_1_1tri_1_1Clean.html#afac8529f20577395f09511c6674a018c',1,'vcg::tri::Clean']]],
+  ['countsharedvertex_38',['CountSharedVertex',['../namespacevcg_1_1face.html#a2c8197481e4e2edaf12098ee2a0e0505',1,'vcg::face']]],
+  ['covariance_39',['Covariance',['../classvcg_1_1tri_1_1Inertia.html#a7c586c29444536302a0854ec47a5b1ac',1,'vcg::tri::Inertia']]],
+  ['cp_40',['cP',['../classvcg_1_1vertex_1_1Coord.html#a680ce33e0787f45ad26b6585c1d08461',1,'vcg::vertex::Coord']]],
+  ['cv0_41',['cV0',['../classvcg_1_1face_1_1VertexRef.html#a9c8f15c15ab46286062885ff16828a33',1,'vcg::face::VertexRef']]],
+  ['cylinder_42',['Cylinder',['../namespacevcg_1_1tri.html#ac41100fcf42fa94a0867119630720a33',1,'vcg::tri']]]
 ];
