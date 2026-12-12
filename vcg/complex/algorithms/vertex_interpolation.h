@@ -26,6 +26,7 @@
 #include <vcg/complex/complex.h>
 #include <cmath>
 #include <type_traits>
+#include <typeindex>
 
 namespace vcg {
 namespace tri {
@@ -37,7 +38,9 @@ namespace tri {
  * clipping, cutting along a curve) has to give it the attributes of the surface there,
  * or it carries whatever the allocation left: a dark speck in a color, a spike in a
  * scalar field, a jump in the texture. This is the one place that does it, for the
- * per-vertex normal, color, quality and texture coordinate the mesh actually has.
+ * per-vertex normal, color, quality and texture coordinate the mesh actually has,
+ * and for every per-vertex attribute of type float or double (named scalar fields
+ * such as a stored curvature or distance, blended like the quality).
  * The position is the caller's: it is often not the interpolated one (Butterfly, Loop).
  *
  * The normal is renormalized. Integer color channels are rounded, not truncated: with
@@ -94,6 +97,29 @@ private:
       nv.T().P() = v[0]->cT().P() * w[0];
       for (int i = 1; i < n; ++i) nv.T().P() += v[i]->cT().P() * w[i];
       nv.T().N() = v[0]->cT().N();
+    }
+    BlendAttributes<float>(m, nv, v, w, n);
+    BlendAttributes<double>(m, nv, v, w, n);
+  }
+
+  /// Blends every per-vertex attribute of type \a T (named or not) of \a v[0..n) with weights \a w
+  /// into \a nv. An attribute is stored by position in \a m.vert, so this does nothing unless \a nv
+  /// and all the \a v are elements of \a m: an algorithm interpolating into a vertex of another
+  /// mesh, or a temporary one, gets the components above and leaves attributes alone.
+  template <class T>
+  static void BlendAttributes(const MeshType &m, VertexType &nv, const VertexType *const v[], const ScalarType w[], int n)
+  {
+    if (m.vert_attr.empty() || m.vert.empty()) return;
+    const VertexType *first = &m.vert.front(), *end = first + m.vert.size();
+    const auto inMesh = [&](const VertexType *p) { return p >= first && p < end; };
+    if (!inMesh(&nv)) return;
+    for (int i = 0; i < n; ++i)
+      if (!inMesh(v[i])) return;
+    for (const auto &attr : m.vert_attr) {
+      if (attr._type != std::type_index(typeid(T))) continue;
+      T sum = 0;
+      for (int i = 0; i < n; ++i) sum += *static_cast<const T *>(attr._handle->At(size_t(v[i] - first))) * T(w[i]);
+      *static_cast<T *>(attr._handle->At(size_t(&nv - first))) = sum;
     }
   }
 };

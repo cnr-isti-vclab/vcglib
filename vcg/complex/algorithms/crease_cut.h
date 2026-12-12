@@ -133,6 +133,7 @@ void CutMeshAlongSelectedFaceEdges(MESH_TYPE &m)
       if(curVertexInd >= startVn)
       {
         m.vert[curVertexInd].ImportData(*((*fi).V(j)));
+        tri::Allocator<MESH_TYPE>::CopyPerVertexAttributes(m, size_t(curVertexInd), Index(m, (*fi).V(j)));
         (*fi).V(j) = & m.vert[curVertexInd];
       }
     }

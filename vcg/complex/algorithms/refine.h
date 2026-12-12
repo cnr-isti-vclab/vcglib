@@ -452,8 +452,7 @@ bool RefineE(MESH_TYPE &m, MIDPOINT &mid, EDGEPRED &ep,bool RefineSelected=false
         nf[i]=&*lastf; ++lastf;
         if(RefineSelected || (*fi).IsS()) (*nf[i]).SetS();
         nf[i]->ImportData(*fi);
-//		if(tri::HasPerFaceColor(m))
-//  		nf[i]->C()=(*fi).cC();
+        tri::Allocator<MESH_TYPE>::CopyPerFaceAttributes(m, tri::Index(m, nf[i]), tri::Index(m, *fi));
       }
 
 
@@ -1126,10 +1125,13 @@ void TrivialMidPointRefine(MeshType & m, bool onlySelected=false)
 		  FacePointer f0= &m.face[i];
 		  FacePointer f1= &*lastf; ++lastf;
 		  f1->ImportData(*f0);
+		  tri::Allocator<MeshType>::CopyPerFaceAttributes(m, tri::Index(m, f1), size_t(i));
 		  FacePointer f2= &*lastf; ++lastf;
 		  f2->ImportData(*f0);
+		  tri::Allocator<MeshType>::CopyPerFaceAttributes(m, tri::Index(m, f2), size_t(i));
 		  FacePointer f3= &*lastf; ++lastf;
 		  f3->ImportData(*f0);
+		  tri::Allocator<MeshType>::CopyPerFaceAttributes(m, tri::Index(m, f3), size_t(i));
 		  VertexPointer v0 =m.face[i].V(0); 
 		  VertexPointer v1 =m.face[i].V(1); 
 		  VertexPointer v2 =m.face[i].V(2); 
@@ -1309,7 +1311,7 @@ bool RefineMidpoint(MESH_TYPE &m, EDGEPRED &ep, bool RefineSelected=false, CallB
 		nf[i]=&*lastf; ++lastf;
 		if(RefineSelected || (*fi).IsS()) (*nf[i]).SetS();
 		nf[i]->ImportData(*fi);
-
+		tri::Allocator<MESH_TYPE>::CopyPerFaceAttributes(m, tri::Index(m, nf[i]), tri::Index(m, *fi));
 	  }
 
 

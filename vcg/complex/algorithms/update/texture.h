@@ -152,6 +152,7 @@ static int WedgeTexMergeClose(ComputeMeshType &m, ScalarType mergeThr = ScalarTy
   int mergedCnt=0;
   ForEachVertex(m, [&](VertexType &v){
     face::VFIterator<FaceType> vfi(&v);
+    if (vfi.End()) return; // an unreferenced vertex has no corner: there is nothing to merge
     std::vector<UVCoordType> clusterVec;
     clusterVec.push_back(vfi.F()->WT(vfi.I()).P());
     ++vfi;

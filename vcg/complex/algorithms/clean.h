@@ -797,8 +797,7 @@ public:
 		for (size_t k = 0; k < source.size(); ++k)
 		{
 			m.vert[firstCopy + k].ImportData(m.vert[source[k]]);
-			for (const auto &attr : m.vert_attr)
-				attr._handle->CopyValue(firstCopy + k, source[k], attr._handle);
+			Allocator<MeshType>::CopyPerVertexAttributes(m, firstCopy + k, source[k]);
 		}
 		for (size_t fi = 0; fi < m.face.size(); ++fi)
 		{

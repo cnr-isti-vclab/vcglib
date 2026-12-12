@@ -1511,6 +1511,31 @@ public:
     return false;
   }
 
+  /*! \brief Copies every per-vertex attribute (named or not, of any type) of vertex \a from onto
+      vertex \a to, both indices into \a m.vert.
+
+      The attribute counterpart of VertexType::ImportData: an algorithm that duplicates a vertex
+      (splitting it along a crease or a seam, or between components) calls both, or the copy keeps
+      whatever value the allocation left in every attribute.
+    */
+  static void CopyPerVertexAttributes(MeshType &m, size_t to, size_t from)
+  {
+    for (const auto &attr : m.vert_attr)
+      attr._handle->CopyValue(to, from, attr._handle);
+  }
+
+  /*! \brief Copies every per-face attribute (named or not, of any type) of face \a from onto face
+      \a to, both indices into \a m.face.
+
+      The attribute counterpart of FaceType::ImportData, for algorithms that split a face into
+      several (refinement, subdivision): each piece is the same surface, so it takes the parent's values.
+    */
+  static void CopyPerFaceAttributes(MeshType &m, size_t to, size_t from)
+  {
+    for (const auto &attr : m.face_attr)
+      attr._handle->CopyValue(to, from, attr._handle);
+  }
+
   /*! \brief Add a Per-Vertex Attribute of the given ATTR_TYPE with the given name.
 
       No attribute with that name must exists (even of different type)

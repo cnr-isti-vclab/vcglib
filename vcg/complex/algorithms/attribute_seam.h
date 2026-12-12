@@ -209,6 +209,11 @@ class AttributeSeam
                 for (int k=0; k<3; ++k)
                 {
                     idx = (f.cV(k) - vtxbase);
+                    const int srcIdx = idx;
+                    // The extractor writes only the attributes in its mask: start from the corner's
+                    // own vertex, or every other component would carry the previous corner's value
+                    // into the ImportData calls below.
+                    vtx->ImportData(*f.cV(k));
                     v_extract(src, f, k, src, *vtx);
 
                     if (vloc[idx] == -2)
@@ -235,6 +240,7 @@ class AttributeSeam
                             pt_upd.Update(vtxbase);
 
                             (*vi).ImportData(*vtx);
+                            src_mesh_allocator_t::CopyPerVertexAttributes(src, size_t(vcount), size_t(srcIdx));
 
                             idx = vcount;
                             vcount++;

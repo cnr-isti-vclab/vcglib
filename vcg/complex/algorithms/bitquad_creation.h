@@ -21,6 +21,7 @@
 *                                                                           *
 ****************************************************************************/
 #include <vcg/complex/algorithms/bitquad_support.h>
+#include <vcg/complex/algorithms/vertex_interpolation.h>
 
 /** BIT-QUAD creation support:
     a collection of methods that,
@@ -467,12 +468,16 @@ static void MakePureByRefine(MeshType &m){
                 nv->ImportData(*(fi->V0( 0 ))); // lazy: copy everything from the old vertex
 
         nv->P() = ( fi->V(0)->P() + fi->V(1)->P() + fi->V(2)->P() )  /3.0;
+        // The other attributes at the center too, not those of one corner.
+        VertexInterpolator<MeshType>::Barycentric(m, *nv, *fi->V(0), *fi->V(1), *fi->V(2), CoordType(1, 1, 1) / 3);
         FaceType *fa = &*fi;
         FaceType *fb = &*nfi; nfi++;
         FaceType *fc = &*nfi; nfi++;
 
                 fb->ImportData(*fa); CopyTopology(fb,fa);
                 fc->ImportData(*fa); CopyTopology(fc,fa);
+                Allocator<MeshType>::CopyPerFaceAttributes(m, Index(m, fb), Index(m, fa));
+                Allocator<MeshType>::CopyPerFaceAttributes(m, Index(m, fc), Index(m, fa));
 
         fa->V(0) = nv;
         fb->V(1) = nv;
@@ -541,6 +546,7 @@ static void MakePureByRefine(MeshType &m){
             nv->ImportData(*(fa->V0( ea2 ) )); // lazy: copy everything from the old vertex
       //nv->P() = ( fa->V(ea2)->P() + fa->V(ea0)->P() ) /2.0;
       Interpolator::Apply(*(fa->V(ea2)),*(fa->V(ea0)),0.5,*nv);
+        VertexInterpolator<MeshType>::Lerp(m, *nv, *fa->V(ea2), *fa->V(ea0), 0.5); // the other attributes at the midpoint too
       // split faces: add 2 faces (one per side)
       assert(nfi!=m.face.end());
       FaceType *fc = &*nfi; nfi++;
@@ -549,6 +555,8 @@ static void MakePureByRefine(MeshType &m){
 
             fc->ImportData(*fa ); CopyTopology(fc,fa); // lazy: copy everything from the old vertex
             fd->ImportData(*fb ); CopyTopology(fd,fb);// lazy: copy everything from the old vertex
+            Allocator<MeshType>::CopyPerFaceAttributes(m, Index(m, fc), Index(m, fa));
+            Allocator<MeshType>::CopyPerFaceAttributes(m, Index(m, fd), Index(m, fb));
 
       fa->V(ea2) = fc->V(ea0) =
       fb->V(eb2) = fd->V(eb0) = nv ;
@@ -645,10 +653,12 @@ static void MakePureByRefine(MeshType &m){
                 nv->ImportData(*(fa->V0( ea2 ) )); // lazy: copy everything from the old vertex
         nv->P() = ( fa->V(ea2)->P() + fa->V(ea0)->P() ) /2.0;
         Interpolator::Apply(*(fa->V(ea2)),*(fa->V(ea0)),0.5,*nv);
+        VertexInterpolator<MeshType>::Lerp(m, *nv, *fa->V(ea2), *fa->V(ea0), 0.5); // the other attributes at the midpoint too
         // split face: add 1 face
         FaceType *fc = &*nfi; nfi++;
 
                 fc->ImportData(*fa);CopyTopology(fc,fa); // lazy: copy everything from the old vertex
+                Allocator<MeshType>::CopyPerFaceAttributes(m, Index(m, fc), Index(m, fa));
 
         fa->V(ea2) = fc->V(ea0) = nv ;
 
