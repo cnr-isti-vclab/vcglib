@@ -220,36 +220,37 @@ $(function() {
 <div class="line"><a id="l00152" name="l00152"></a><span class="lineno">  152</span>  <span class="keywordtype">int</span> mergedCnt=0;</div>
 <div class="line"><a id="l00153" name="l00153"></a><span class="lineno">  153</span>  <a class="code hl_function" href="group__trimesh.html#gaa5468c62fb324fa87f551337e95da273">ForEachVertex</a>(m, [&amp;](VertexType &amp;v){</div>
 <div class="line"><a id="l00154" name="l00154"></a><span class="lineno">  154</span>    face::VFIterator&lt;FaceType&gt; vfi(&amp;v);</div>
-<div class="line"><a id="l00155" name="l00155"></a><span class="lineno">  155</span>    std::vector&lt;UVCoordType&gt; clusterVec;</div>
-<div class="line"><a id="l00156" name="l00156"></a><span class="lineno">  156</span>    clusterVec.push_back(vfi.F()-&gt;WT(vfi.I()).P());</div>
-<div class="line"><a id="l00157" name="l00157"></a><span class="lineno">  157</span>    ++vfi;</div>
-<div class="line"><a id="l00158" name="l00158"></a><span class="lineno">  158</span>    <span class="keywordflow">while</span>(!vfi.End())</div>
-<div class="line"><a id="l00159" name="l00159"></a><span class="lineno">  159</span>    {</div>
-<div class="line"><a id="l00160" name="l00160"></a><span class="lineno">  160</span>      UVCoordType cur= vfi.F()-&gt;WT(vfi.I()).P();</div>
-<div class="line"><a id="l00161" name="l00161"></a><span class="lineno">  161</span>      <span class="keywordtype">bool</span> merged=<span class="keyword">false</span>;</div>
-<div class="line"><a id="l00162" name="l00162"></a><span class="lineno">  162</span>      <span class="keywordflow">for</span>(<span class="keyword">auto</span> p:clusterVec) {</div>
-<div class="line"><a id="l00163" name="l00163"></a><span class="lineno">  163</span>        <span class="keywordflow">if</span>(p!=cur &amp;&amp; Distance(p,cur) &lt; mergeThr){ </div>
-<div class="line"><a id="l00164" name="l00164"></a><span class="lineno">  164</span>          vfi.F()-&gt;WT(vfi.I()).P()=p;</div>
-<div class="line"><a id="l00165" name="l00165"></a><span class="lineno">  165</span>          ++mergedCnt;</div>
-<div class="line"><a id="l00166" name="l00166"></a><span class="lineno">  166</span>          merged=<span class="keyword">true</span>;</div>
-<div class="line"><a id="l00167" name="l00167"></a><span class="lineno">  167</span>        }</div>
-<div class="line"><a id="l00168" name="l00168"></a><span class="lineno">  168</span>      }</div>
-<div class="line"><a id="l00169" name="l00169"></a><span class="lineno">  169</span>      <span class="keywordflow">if</span>(!merged) </div>
-<div class="line"><a id="l00170" name="l00170"></a><span class="lineno">  170</span>        clusterVec.push_back(cur);</div>
-<div class="line"><a id="l00171" name="l00171"></a><span class="lineno">  171</span>      </div>
-<div class="line"><a id="l00172" name="l00172"></a><span class="lineno">  172</span>      ++vfi;      </div>
-<div class="line"><a id="l00173" name="l00173"></a><span class="lineno">  173</span>    }</div>
-<div class="line"><a id="l00174" name="l00174"></a><span class="lineno">  174</span>  });</div>
-<div class="line"><a id="l00175" name="l00175"></a><span class="lineno">  175</span>  <span class="keywordflow">return</span> mergedCnt;</div>
-<div class="line"><a id="l00176" name="l00176"></a><span class="lineno">  176</span>}</div>
-<div class="line"><a id="l00177" name="l00177"></a><span class="lineno">  177</span> </div>
-<div class="line"><a id="l00178" name="l00178"></a><span class="lineno">  178</span>}; <span class="comment">// end class</span></div>
-<div class="line"><a id="l00179" name="l00179"></a><span class="lineno">  179</span> </div>
-<div class="line"><a id="l00180" name="l00180"></a><span class="lineno">  180</span>}   <span class="comment">// End namespace</span></div>
+<div class="line"><a id="l00155" name="l00155"></a><span class="lineno">  155</span>    <span class="keywordflow">if</span> (vfi.End()) <span class="keywordflow">return</span>; <span class="comment">// an unreferenced vertex has no corner: there is nothing to merge</span></div>
+<div class="line"><a id="l00156" name="l00156"></a><span class="lineno">  156</span>    std::vector&lt;UVCoordType&gt; clusterVec;</div>
+<div class="line"><a id="l00157" name="l00157"></a><span class="lineno">  157</span>    clusterVec.push_back(vfi.F()-&gt;WT(vfi.I()).P());</div>
+<div class="line"><a id="l00158" name="l00158"></a><span class="lineno">  158</span>    ++vfi;</div>
+<div class="line"><a id="l00159" name="l00159"></a><span class="lineno">  159</span>    <span class="keywordflow">while</span>(!vfi.End())</div>
+<div class="line"><a id="l00160" name="l00160"></a><span class="lineno">  160</span>    {</div>
+<div class="line"><a id="l00161" name="l00161"></a><span class="lineno">  161</span>      UVCoordType cur= vfi.F()-&gt;WT(vfi.I()).P();</div>
+<div class="line"><a id="l00162" name="l00162"></a><span class="lineno">  162</span>      <span class="keywordtype">bool</span> merged=<span class="keyword">false</span>;</div>
+<div class="line"><a id="l00163" name="l00163"></a><span class="lineno">  163</span>      <span class="keywordflow">for</span>(<span class="keyword">auto</span> p:clusterVec) {</div>
+<div class="line"><a id="l00164" name="l00164"></a><span class="lineno">  164</span>        <span class="keywordflow">if</span>(p!=cur &amp;&amp; Distance(p,cur) &lt; mergeThr){ </div>
+<div class="line"><a id="l00165" name="l00165"></a><span class="lineno">  165</span>          vfi.F()-&gt;WT(vfi.I()).P()=p;</div>
+<div class="line"><a id="l00166" name="l00166"></a><span class="lineno">  166</span>          ++mergedCnt;</div>
+<div class="line"><a id="l00167" name="l00167"></a><span class="lineno">  167</span>          merged=<span class="keyword">true</span>;</div>
+<div class="line"><a id="l00168" name="l00168"></a><span class="lineno">  168</span>        }</div>
+<div class="line"><a id="l00169" name="l00169"></a><span class="lineno">  169</span>      }</div>
+<div class="line"><a id="l00170" name="l00170"></a><span class="lineno">  170</span>      <span class="keywordflow">if</span>(!merged) </div>
+<div class="line"><a id="l00171" name="l00171"></a><span class="lineno">  171</span>        clusterVec.push_back(cur);</div>
+<div class="line"><a id="l00172" name="l00172"></a><span class="lineno">  172</span>      </div>
+<div class="line"><a id="l00173" name="l00173"></a><span class="lineno">  173</span>      ++vfi;      </div>
+<div class="line"><a id="l00174" name="l00174"></a><span class="lineno">  174</span>    }</div>
+<div class="line"><a id="l00175" name="l00175"></a><span class="lineno">  175</span>  });</div>
+<div class="line"><a id="l00176" name="l00176"></a><span class="lineno">  176</span>  <span class="keywordflow">return</span> mergedCnt;</div>
+<div class="line"><a id="l00177" name="l00177"></a><span class="lineno">  177</span>}</div>
+<div class="line"><a id="l00178" name="l00178"></a><span class="lineno">  178</span> </div>
+<div class="line"><a id="l00179" name="l00179"></a><span class="lineno">  179</span>}; <span class="comment">// end class</span></div>
+<div class="line"><a id="l00180" name="l00180"></a><span class="lineno">  180</span> </div>
 <div class="line"><a id="l00181" name="l00181"></a><span class="lineno">  181</span>}   <span class="comment">// End namespace</span></div>
-<div class="line"><a id="l00182" name="l00182"></a><span class="lineno">  182</span> </div>
+<div class="line"><a id="l00182" name="l00182"></a><span class="lineno">  182</span>}   <span class="comment">// End namespace</span></div>
 <div class="line"><a id="l00183" name="l00183"></a><span class="lineno">  183</span> </div>
-<div class="line"><a id="l00184" name="l00184"></a><span class="lineno">  184</span><span class="preprocessor">#endif</span></div>
+<div class="line"><a id="l00184" name="l00184"></a><span class="lineno">  184</span> </div>
+<div class="line"><a id="l00185" name="l00185"></a><span class="lineno">  185</span><span class="preprocessor">#endif</span></div>
 <div class="ttc" id="aclassvcg_1_1Point3_html"><div class="ttname"><a href="classvcg_1_1Point3.html">vcg::Point3</a></div><div class="ttdef"><b>Definition:</b> point3.h:43</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateTexture_html"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateTexture.html">vcg::tri::UpdateTexture</a></div><div class="ttdoc">This class is used to update/generate texcoord position according to various critera.</div><div class="ttdef"><b>Definition:</b> texture.h:40</div></div>
 <div class="ttc" id="aclassvcg_1_1tri_1_1UpdateTexture_html_a42b1fc68d623b03a18122c8bfe40980e"><div class="ttname"><a href="classvcg_1_1tri_1_1UpdateTexture.html#a42b1fc68d623b03a18122c8bfe40980e">vcg::tri::UpdateTexture::WedgeTexMergeClose</a></div><div class="ttdeci">static int WedgeTexMergeClose(ComputeMeshType &amp;m, ScalarType mergeThr=ScalarType(1.0/65536.0))</div><div class="ttdoc">Merge supposedly wrong texcoords It can happens that for rounding errors texcoords on different wedge...</div><div class="ttdef"><b>Definition:</b> texture.h:149</div></div>
@@ -260,7 +261,7 @@ $(function() {
 <!-- HTML footer for doxygen 1.9.6-->
 <!-- start footer part -->
 <hr class="footer"/><address class="footer"><small>
-Generated by&#160;<a href="https://www.doxygen.org/index.html">doxygen</a> 1.9.6 on Thu Dec 10 2026 10:53:38
+Generated by&#160;<a href="https://www.doxygen.org/index.html">doxygen</a> 1.9.6 on Sat Dec 12 2026 14:57:40
 </small></address>
 </body>
 </html>

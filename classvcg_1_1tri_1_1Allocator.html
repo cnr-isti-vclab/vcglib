@@ -309,6 +309,12 @@ template&lt;class ATTR_TYPE &gt; </td></tr>
 <tr class="memitem:a89a3f1d60dd6857e2eefd28f16ba0a75"><td class="memTemplItemLeft" align="right" valign="top">static bool&#160;</td><td class="memTemplItemRight" valign="bottom"><b>IsValidHandle</b> (const MeshType &amp;m, const typename MeshType::template ConstPerVertexAttributeHandle&lt; ATTR_TYPE &gt; &amp;a)</td></tr>
 <tr class="memdesc:a89a3f1d60dd6857e2eefd28f16ba0a75"><td class="mdescLeft">&#160;</td><td class="mdescRight">Checks if a const handle to a Per-Vertex Attribute is valid. <br /></td></tr>
 <tr class="separator:a89a3f1d60dd6857e2eefd28f16ba0a75"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aab0d357656cfce9af695be8ae0584a0d"><td class="memItemLeft" align="right" valign="top">static void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classvcg_1_1tri_1_1Allocator.html#aab0d357656cfce9af695be8ae0584a0d">CopyPerVertexAttributes</a> (MeshType &amp;m, size_t to, size_t from)</td></tr>
+<tr class="memdesc:aab0d357656cfce9af695be8ae0584a0d"><td class="mdescLeft">&#160;</td><td class="mdescRight">Copies every per-vertex attribute (named or not, of any type) of vertex <em>from</em> onto vertex <em>to</em>, both indices into <em>m.vert</em>.  <br /></td></tr>
+<tr class="separator:aab0d357656cfce9af695be8ae0584a0d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5a8e4319be1865c49bf9ea02f42c43bf"><td class="memItemLeft" align="right" valign="top">static void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classvcg_1_1tri_1_1Allocator.html#a5a8e4319be1865c49bf9ea02f42c43bf">CopyPerFaceAttributes</a> (MeshType &amp;m, size_t to, size_t from)</td></tr>
+<tr class="memdesc:a5a8e4319be1865c49bf9ea02f42c43bf"><td class="mdescLeft">&#160;</td><td class="mdescRight">Copies every per-face attribute (named or not, of any type) of face <em>from</em> onto face <em>to</em>, both indices into <em>m.face</em>.  <br /></td></tr>
+<tr class="separator:a5a8e4319be1865c49bf9ea02f42c43bf"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:adeb3c824209df65b65360f0ef4f20eef"><td class="memTemplParams" colspan="2">template&lt;class ATTR_TYPE &gt; </td></tr>
 <tr class="memitem:adeb3c824209df65b65360f0ef4f20eef"><td class="memTemplItemLeft" align="right" valign="top">static MeshType::template PerVertexAttributeHandle&lt; ATTR_TYPE &gt;&#160;</td><td class="memTemplItemRight" valign="bottom"><a class="el" href="classvcg_1_1tri_1_1Allocator.html#adeb3c824209df65b65360f0ef4f20eef">AddPerVertexAttribute</a> (MeshType &amp;m, std::string name)</td></tr>
 <tr class="memdesc:adeb3c824209df65b65360f0ef4f20eef"><td class="mdescLeft">&#160;</td><td class="mdescRight">Add a Per-Vertex Attribute of the given ATTR_TYPE with the given name.  <br /></td></tr>
@@ -2220,6 +2226,100 @@ template&lt;class MeshType &gt; </div>
 
 </div>
 </div>
+<a id="a5a8e4319be1865c49bf9ea02f42c43bf" name="a5a8e4319be1865c49bf9ea02f42c43bf"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a5a8e4319be1865c49bf9ea02f42c43bf">&#9670;&#160;</a></span>CopyPerFaceAttributes()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<div class="memtemplate">
+template&lt;class MeshType &gt; </div>
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">static void <a class="el" href="classvcg_1_1tri_1_1Allocator.html">vcg::tri::Allocator</a>&lt; MeshType &gt;::CopyPerFaceAttributes </td>
+          <td>(</td>
+          <td class="paramtype">MeshType &amp;&#160;</td>
+          <td class="paramname"><em>m</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>to</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>from</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">static</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Copies every per-face attribute (named or not, of any type) of face <em>from</em> onto face <em>to</em>, both indices into <em>m.face</em>. </p>
+<p>The attribute counterpart of FaceType::ImportData, for algorithms that split a face into several (refinement, subdivision): each piece is the same surface, so it takes the parent's values. </p>
+
+</div>
+</div>
+<a id="aab0d357656cfce9af695be8ae0584a0d" name="aab0d357656cfce9af695be8ae0584a0d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aab0d357656cfce9af695be8ae0584a0d">&#9670;&#160;</a></span>CopyPerVertexAttributes()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<div class="memtemplate">
+template&lt;class MeshType &gt; </div>
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">static void <a class="el" href="classvcg_1_1tri_1_1Allocator.html">vcg::tri::Allocator</a>&lt; MeshType &gt;::CopyPerVertexAttributes </td>
+          <td>(</td>
+          <td class="paramtype">MeshType &amp;&#160;</td>
+          <td class="paramname"><em>m</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>to</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>from</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">static</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Copies every per-vertex attribute (named or not, of any type) of vertex <em>from</em> onto vertex <em>to</em>, both indices into <em>m.vert</em>. </p>
+<p>The attribute counterpart of VertexType::ImportData: an algorithm that duplicates a vertex (splitting it along a crease or a seam, or between components) calls both, or the copy keeps whatever value the allocation left in every attribute. </p>
+
+</div>
+</div>
 <a id="ac2c883ce8309891733596358c19229b5" name="ac2c883ce8309891733596358c19229b5"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ac2c883ce8309891733596358c19229b5">&#9670;&#160;</a></span>DeleteEdge()</h2>
 
@@ -2891,7 +2991,7 @@ template&lt;class MeshType &gt; </div>
 <!-- HTML footer for doxygen 1.9.6-->
 <!-- start footer part -->
 <hr class="footer"/><address class="footer"><small>
-Generated by&#160;<a href="https://www.doxygen.org/index.html">doxygen</a> 1.9.6 on Thu Dec 10 2026 10:53:38
+Generated by&#160;<a href="https://www.doxygen.org/index.html">doxygen</a> 1.9.6 on Sat Dec 12 2026 14:57:40
 </small></address>
 </body>
 </html>
