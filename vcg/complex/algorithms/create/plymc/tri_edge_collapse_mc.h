@@ -114,8 +114,11 @@ class MCTriEdgeCollapse: public tri::TriEdgeCollapse< MCTriMesh, VertexPair, MYT
 //         }
         CoordType MidPoint=(p0+p1)/2.0;
 
-        if(starVec0.size()>starVec1.size()) MidPoint=p0;
-        if(starVec0.size()<starVec1.size()) MidPoint=p1;
+        // Collapse onto the endpoint with the larger star. EdgeCollapser keeps V(1), so when the target is V(0)
+        // the pair is swapped: the surviving vertex then keeps its own color, quality and texture coordinates,
+        // rather than V(1) carrying its own attributes to V(0)'s position. UpdateHeap reads the survivor from V(1).
+        if(starVec0.size()>starVec1.size()) { MidPoint=p0; std::swap(this->pos.V(0),this->pos.V(1)); }
+        else if(starVec0.size()<starVec1.size()) MidPoint=p1;
 
 //        assert(	(p0[0]==p1[0]) ||
 //                        (p0[1]==p1[1]) ||
