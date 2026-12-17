@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <vector>
 #include <ctime>
+#include <limits>
 #include <vcg/space/box2.h>
 #include <vcg/space/point2.h>
 #include <vcg/math/similarity2.h>
@@ -59,11 +60,21 @@ public:
 
   static Stat &stat() { static Stat _s; return _s; }
 
+  /// How Pack() places the rectangles once they are scaled to whole cells.
+  /// - Skyline (PackIntSkyline) keeps only the upper outline of what is placed: its cost depends on
+  ///   the number of rectangles and on the length of that outline, not on the container's resolution.
+  ///   It never fills a hole left under an already placed rectangle.
+  /// - Grid (PackInt) keeps an occupancy grid of the whole container and can fill such holes, but
+  ///   rescans the filled area for every rectangle: about n^1.5 times the container side, which takes
+  ///   minutes for tens of thousands of rectangles.
+  enum class Method { Skyline, Grid };
+
 
   static  bool Pack(const std::vector<Box2x > & rectVec,  /// the set of rectangles that have to be packed (generic floats, no req.)
                     const Point2i containerSizeX,         /// the size of the container where they has to be fitted (usually in pixel size)
                     std::vector<Similarity2x> &trVec,     /// the result, a set of similarity transformation that have to be applied to the rect to get their position
-                    Point2x &coveredContainer)            /// the sub portion of the container covered by the solution.
+                    Point2x &coveredContainer,            /// the sub portion of the container covered by the solution.
+                    Method method = Method::Skyline)      /// the placement algorithm, see Method.
 {
   float bestOccupancy=0,currOccupancy=0.1f;
   std::vector<Similarity2x> currTrVec;
@@ -75,7 +86,7 @@ public:
   {
     stat().pack_attempt_num++;
     int t0=clock();
-    ret=PackOccupancy(rectVec,containerSizeX,currOccupancy,currTrVec,currCovered);
+    ret=PackOccupancy(rectVec,containerSizeX,currOccupancy,currTrVec,currCovered,method);
     stat().pack_attempt_time = float(clock()-t0)/float(CLOCKS_PER_SEC);
     if(ret)
     {
@@ -96,7 +107,8 @@ static  bool PackOccupancy(const std::vector<Box2x > & rectVec,  /// the set of 
                   const Point2i containerSizeX,         /// the size of the container where they has to be fitted (usually in pixel size)
                   const SCALAR_TYPE occupancyRatio,     /// the expected percentage of the container that has to be covered
                   std::vector<Similarity2x> &trVec,     /// the result, a set of similarity transformation that have to be applied to the rect to get their position
-                  Point2x &coveredContainer)            /// the sub portion of the container covered by the solution.
+                  Point2x &coveredContainer,            /// the sub portion of the container covered by the solution.
+                  Method method = Method::Skyline)      /// the placement algorithm, see Method.
   {
     Point2x maxSize(0,0);
     const vcg::Point2i containerSize=Point2i::Construct(containerSizeX);
@@ -130,7 +142,8 @@ static  bool PackOccupancy(const std::vector<Box2x > & rectVec,  /// the set of 
     std::vector<vcg::Point2i> posiz;
     vcg::Point2i global_size;
 
-    bool res = PackInt(sizes,containerSize,posiz,global_size);
+    bool res = (method == Method::Grid) ? PackInt(sizes,containerSize,posiz,global_size)
+                                        : PackIntSkyline(sizes,containerSize,posiz,global_size);
     if(!res) return false;
 
     trVec.resize(rectVec.size());
@@ -380,6 +393,77 @@ static bool PackInt(const std::vector<vcg::Point2i> & sizes, // the sizes of the
 
 #undef Grid
 
+	return true;
+}
+
+/** Packs a set of integer rectangles into a container keeping only its skyline.
+
+  Same contract as PackInt: `sizes` are the rectangles, `max_size` the container, `posiz` receives
+  the lower-left corner of each one, `global_size` the extent of the packed rectangles. Returns false,
+  leaving the output partial, when a rectangle does not fit. A rectangle with a zero side is packed
+  as one cell wide or tall.
+
+  The rectangles are taken in the same order as PackInt (taller first), and each goes where its top
+  ends lowest along the skyline -- the upper outline of what is placed, a list of horizontal
+  segments -- the leftmost such place on ties. Placing one replaces the segments under it with its
+  top. The cost of a placement is the length of the skyline, so it does not depend on the resolution
+  of the container; the price is that space below the skyline, under an overhang, is never reused.
+*/
+static bool PackIntSkyline(const std::vector<vcg::Point2i> & sizes,
+	const vcg::Point2i & max_size,
+	std::vector<vcg::Point2i> & posiz,
+	vcg::Point2i & global_size)
+{
+	struct Segment { int x, y, w; };          // [x, x+w) of the outline is at height y
+	const int n = int(sizes.size());
+	posiz.assign(n, Point2i(-1, -1));
+	global_size = Point2i(0, 0);
+	std::vector<int> perm(n);
+	for (int i = 0; i < n; i++) perm[i] = i;
+	std::vector<vcg::Point2i> clamped(sizes);
+	for (vcg::Point2i &s : clamped) { s[0] = std::max(s[0], 1); s[1] = std::max(s[1], 1); }
+	ComparisonFunctor cmp(clamped);
+	std::sort(perm.begin(), perm.end(), cmp);
+
+	std::vector<Segment> sky{ { 0, 0, max_size[0] } };
+	std::vector<Segment> next;
+	for (int j : perm)
+	{
+		const int sx = clamped[j][0], sy = clamped[j][1];
+		int bestTop = std::numeric_limits<int>::max(), bestX = -1;
+		// Try the rectangle's left side at the start of every segment: the lowest top over all of
+		// them is the lowest over every x, since moving right inside a segment never lowers it.
+		for (size_t i = 0; i < sky.size() && sky[i].x + sx <= max_size[0]; ++i)
+		{
+			int y = 0;
+			for (size_t k = i; k < sky.size() && sky[k].x < sky[i].x + sx; ++k)
+				y = std::max(y, sky[k].y);
+			if (y + sy <= max_size[1] && y + sy < bestTop) { bestTop = y + sy; bestX = sky[i].x; }
+		}
+		if (bestX < 0) return false;
+		posiz[j] = Point2i(bestX, bestTop - sy);
+		global_size[0] = std::max(global_size[0], bestX + sx);
+		global_size[1] = std::max(global_size[1], bestTop);
+
+		// The new skyline: what lies left of the rectangle, its top, what lies right of it, with
+		// neighbours at the same height merged.
+		const int L = bestX, R = bestX + sx;
+		next.clear();
+		auto append = [&next](int x, int y, int w) {
+			if (w <= 0) return;
+			if (!next.empty() && next.back().y == y) next.back().w += w;
+			else next.push_back({ x, y, w });
+		};
+		bool placed = false;
+		for (const Segment &s : sky)
+		{
+			append(s.x, s.y, std::min(s.x + s.w, L) - s.x);
+			if (!placed && s.x + s.w > L) { append(L, bestTop, sx); placed = true; }
+			const int from = std::max(s.x, R);
+			append(from, s.y, s.x + s.w - from);
+		}
+		sky.swap(next);
+	}
 	return true;
 }
 
