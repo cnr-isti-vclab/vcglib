@@ -41,6 +41,7 @@ added circle-line intersection
 #include <vcg/space/triangle2.h>
 #include <vcg/space/box2.h>
 #include <vector>
+#include <algorithm>
 
 
 
@@ -280,7 +281,59 @@ namespace vcg {
 		}
 		return false;
 	}
-		
+
+	/// Whether the interiors of two triangles overlap by more than `tolerance`.
+	///
+	/// TriangleTriangleIntersect2D treats the triangles as closed sets, so two triangles
+	/// that only share an edge or a vertex intersect. This test is for layouts in which
+	/// triangles are meant to touch but not to cover each other, as the faces of an
+	/// unfolded net or the charts of an atlas: contact along an edge or at a point is not
+	/// an overlap, and one triangle inside the other is.
+	///
+	/// It is a separating-axis test on the six edge normals. The two triangles overlap when
+	/// their projections overlap by more than `tolerance` on every axis, that is, when the
+	/// shortest translation that would separate them is longer than `tolerance`. The
+	/// tolerance is a length in the triangles' own units, not a fraction: a value near zero
+	/// absorbs the rounding of computed positions, and a larger one ignores overlaps below
+	/// that depth. Either winding is accepted. A degenerate triangle (no area) has no
+	/// interior and overlaps nothing.
+	template<class ScalarType>
+	bool TriangleTriangleOverlap2D(const vcg::Triangle2<ScalarType> &tr0,
+		const vcg::Triangle2<ScalarType> &tr1,
+		const ScalarType tolerance = ScalarType(0))
+	{
+		const vcg::Triangle2<ScalarType> *tri[2] = { &tr0, &tr1 };
+		for (int k = 0; k < 2; ++k)
+		{
+			const Point2<ScalarType> e1 = tri[k]->P(1) - tri[k]->P(0);
+			const Point2<ScalarType> e2 = tri[k]->P(2) - tri[k]->P(0);
+			if ((e1 ^ e2) == ScalarType(0)) return false;
+		}
+		for (int k = 0; k < 2; ++k)
+		{
+			for (int i = 0; i < 3; ++i)
+			{
+				const Point2<ScalarType> e = tri[k]->P((i + 1) % 3) - tri[k]->P(i);
+				const ScalarType len = e.Norm();
+				if (len == ScalarType(0)) continue;
+				const Point2<ScalarType> axis(-e.Y() / len, e.X() / len);
+				ScalarType lo[2], hi[2];
+				for (int t = 0; t < 2; ++t)
+				{
+					lo[t] = hi[t] = tri[t]->P(0) * axis;
+					for (int j = 1; j < 3; ++j)
+					{
+						const ScalarType d = tri[t]->P(j) * axis;
+						lo[t] = std::min(lo[t], d);
+						hi[t] = std::max(hi[t], d);
+					}
+				}
+				if (std::min(hi[0], hi[1]) - std::max(lo[0], lo[1]) <= tolerance) return false;
+			}
+		}
+		return true;
+	}
+
 	template <class ScalarType>
 	bool PointInsidePolygon(vcg::Point2<ScalarType> p,
 							const std::vector<vcg::Segment2<ScalarType> > &polygon)

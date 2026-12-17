@@ -167,6 +167,7 @@ set(VCG_HEADERS
 		vcg/space/fitting3.h
 		vcg/space/tetra3.h
 		vcg/space/triangle2.h
+		vcg/space/triangle2_net.h
 		vcg/space/ray2.h
 		vcg/space/point2.h
 		vcg/space/point4.h
