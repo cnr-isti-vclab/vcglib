@@ -70,6 +70,9 @@ void MakeBitTriOnly(MeshType &m)
 int SplitNonFlatQuads(MeshType &m, ScalarType toleranceDeg=0){
    - as above, but splits only non flat quads
 
+int SplitLowQualityQuads(MeshType &m, ScalarType minQuality)
+   - as above, but splits only quads whose quadQuality is below minQuality
+
 TESTING METHODS:
 
 bool IsTriOnly(const MeshType &m);  // only triangles
@@ -186,6 +189,9 @@ static void MakeDominantPass(MeshType &m){
 }
 /**
  * This function split a face along the specified border edge it does not compute any property of the new vertex. It only do the topological work.
+ * It keeps the bit-quad pairing consistent: if f was half of a quad across the side
+ * edge that moves to newFace, newFace takes over the faux flag and f is left an
+ * unpaired triangle; otherwise newFace is the unpaired triangle.
  * @param edge Index of the edge
  */
 //                                  sideF
@@ -232,17 +238,34 @@ static std::pair<typename MeshType::FaceType *, typename MeshType::VertexType *>
     newFace->FFp((edge+0)%3) = newFace;
     newFace->FFi((edge+0)%3) = (edge+0)%3;
 
-    newFace->FFp((edge+1)%3) = f.FFp((edge+1)%3);
-    newFace->FFi((edge+1)%3) = f.FFi((edge+1)%3);
-
     sideFFp = f.FFp((edge+1)%3);
     sideFFi = f.FFi((edge+1)%3);
 
     f.FFp((edge+1)%3) = newFace;
     f.FFi((edge+1)%3) = (edge+2)%3;
 
-    sideFFp->FFp(sideFFi)=newFace;
-    sideFFp->FFi(sideFFi)=(edge+1)%3;
+    // The side edge moves to newFace. If it is a border too (f had two border edges),
+    // its self-loop must become newFace's own; copying f's would leave newFace pointing
+    // at f across an edge they do not share.
+    if (sideFFp == &f) {
+        newFace->FFp((edge+1)%3) = newFace;
+        newFace->FFi((edge+1)%3) = (edge+1)%3;
+    } else {
+        newFace->FFp((edge+1)%3) = sideFFp;
+        newFace->FFi((edge+1)%3) = sideFFi;
+        sideFFp->FFp(sideFFi)=newFace;
+        sideFFp->FFi(sideFFi)=(edge+1)%3;
+    }
+
+    // Faux flags are per edge index. The side edge (edge+1)%3 now belongs to newFace,
+    // so a pairing across it must move with it: left on f, the flag would point at
+    // newFace, which the partner's own flag does not see, and the one-sided pairing
+    // sends later bit-quad walks (MakePureByFlip) out of bounds.
+    newFace->ClearAllF();
+    if (f.IsF((edge+1)%3)) {
+        f.ClearF((edge+1)%3);
+        newFace->SetF((edge+1)%3);
+    }
 
     assert(face::IsBorder(f,edge));
     assert(face::IsBorder(*newFace,edge));
@@ -325,6 +348,30 @@ static int SplitNonFlatQuads(MeshType &m, ScalarType deg=0){
   return res;
 }
 
+
+/**
+  Splits back into two triangles every quad whose BitQuad::quadQuality is below
+  minQuality (0 = degenerate, 1 = square: the mean over the four corners of
+  1-|cos|). Leaves the triangulation itself untouched, only the faux flags change.
+  Returns the number of quads split.
+*/
+static int SplitLowQualityQuads(MeshType &m, ScalarType minQuality){
+  int res=0;
+  for (FaceIterator fi = m.face.begin();  fi!=m.face.end(); fi++) if (!fi->IsD()) {
+    for (int k=0; k<3; k++) {
+      if (!fi->IsF(k)) continue;
+      // visit each quad once, from its lower-address half
+      FaceType *fb = fi->FFp(k);
+      if (fb < &*fi) continue;
+      if (BQ::quadQuality(&*fi, k) < minQuality) {
+        fi->ClearF(k);
+        fb->ClearF(fi->FFi(k));
+        res++;
+      }
+    }
+  }
+  return res;
+}
 
 /**
   Given a mesh, makes it bit trianglular (makes all edges NOT faux)
@@ -775,7 +822,7 @@ if (step==0) {
 
     int bestScore = int(tb->Q());
     int edge = -1;
-    bool mustDoFlip;
+    bool mustDoFlip = false;
 
     // select which edge to use
     for (int k=0; k<3; k++) {
@@ -806,6 +853,11 @@ if (step==0) {
     }
 
     if (done) break;
+
+    // No neighbouring quad brings tb closer to a partner: the walk cannot advance.
+    // Give up on this pairing (reported as a surviving triangle) rather than use
+    // edge -1 and an unset mustDoFlip.
+    if (edge == -1) { step = 0; return 1; }
 
     // use that edge to proceed
     if (mustDoFlip) {
