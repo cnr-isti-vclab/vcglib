@@ -202,7 +202,8 @@ static bool PackMultiAsObjectOrientedRect(const std::vector< std::vector<Point2x
 /// bounding rectangle has the least area (see getPolyOOBB). Same contract as
 /// RectPacker::PackOnPages, whose `pageSize`, `cellSize` and `spacing` are in the polygons' units:
 /// `trVec[i]` places polygon i on page `pageVec[i]`, and the number of pages is returned, 0 when a
-/// polygon does not fit on a page.
+/// polygon does not fit on a page. The quarter turn PackOnPages may add to fit a page is added to
+/// the polygon's own rotation.
 static int PackOnPagesAsObjectOrientedRect(const std::vector< std::vector<Point2x> > &polyVec,
                   const Point2x pageSize, const SCALAR_TYPE cellSize, const SCALAR_TYPE spacing,
                   std::vector<Similarity2x> &trVec, std::vector<int> &pageVec)
@@ -213,7 +214,7 @@ static int PackOnPagesAsObjectOrientedRect(const std::vector< std::vector<Point2
     bbVec.push_back(getPolyOOBB(polyVec[i],rotVec[i]));
   const int pages = RectPacker<SCALAR_TYPE>::PackOnPages(bbVec,pageSize,cellSize,spacing,trVec,pageVec);
   for(size_t i=0;i<trVec.size();++i)
-    trVec[i].rotRad=rotVec[i];
+    trVec[i].rotRad+=rotVec[i];
   return pages;
 }
 

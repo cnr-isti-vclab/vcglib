@@ -272,11 +272,12 @@ static  bool PackOccupancyMulti(const std::vector<Box2x > & rectVec,  /// the se
   /// each rectangle takes a whole number of cells, so a smaller cell wastes less paper and costs
   /// more time (the grid of every page is scanned, see PackIntMulti). `spacing` is the empty
   /// distance kept between rectangles, and half of it is kept from the page's edges; it is
-  /// rounded up to whole cells.
+  /// rounded up to whole cells. A rectangle that fits a page only turned by a quarter, such as a
+  /// long piece on a portrait page, is turned (its rotRad is pi/2); the others keep their angle.
   ///
   /// On success, `trVec[i]` moves rectangle i to its place on page `pageVec[i]` (scale 1, page
   /// coordinates from 0 to `pageSize`), and the number of pages is returned. Returns 0, and
-  /// leaves the outputs empty, when a rectangle does not fit on a page even alone. Throws
+  /// leaves the outputs empty, when a rectangle does not fit on a page even alone, either way. Throws
   /// std::invalid_argument on a non-positive page size or cell size or a negative spacing.
   static int PackOnPages(const std::vector<Box2x> &rectVec,
                          const Point2x pageSize,
@@ -295,13 +296,28 @@ static  bool PackOccupancyMulti(const std::vector<Box2x > & rectVec,  /// the se
     if (n == 0) return 0;
     const int gutter = int(std::ceil(spacing / cellSize));
     const Point2i page(int(std::floor(pageSize[0] / cellSize)), int(std::floor(pageSize[1] / cellSize)));
+    const auto cells = [&](const Box2x &b) {
+      return Point2i(int(std::ceil(b.DimX() / cellSize)) + gutter, int(std::ceil(b.DimY() / cellSize)) + gutter);
+    };
+    const auto fits = [&](const Point2i &s) { return s[0] <= page[0] && s[1] <= page[1]; };
+    // Each rectangle as it is packed: turned by a quarter (Point2::Rotate(pi/2) maps (x,y) to
+    // (-y,x)) when only that way it fits a page.
+    std::vector<Box2x> placed(rectVec);
+    std::vector<bool> turned(n, false);
     std::vector<Point2i> sizes(n);
     double cellSum = 0;
     for (int i = 0; i < n; ++i)
     {
-      sizes[i] = Point2i(int(std::ceil(rectVec[i].DimX() / cellSize)) + gutter,
-                         int(std::ceil(rectVec[i].DimY() / cellSize)) + gutter);
-      if (sizes[i][0] > page[0] || sizes[i][1] > page[1]) return 0;
+      sizes[i] = cells(rectVec[i]);
+      if (!fits(sizes[i]))
+      {
+        placed[i] = Box2x();
+        placed[i].Add(Point2x(-rectVec[i].max[1], rectVec[i].min[0]));
+        placed[i].Add(Point2x(-rectVec[i].min[1], rectVec[i].max[0]));
+        turned[i] = true;
+        sizes[i] = cells(placed[i]);
+        if (!fits(sizes[i])) return 0;
+      }
       cellSum += double(sizes[i][0]) * double(sizes[i][1]);
     }
     // No fewer pages than the area needs; PackIntMulti fails with more pages than rectangles.
@@ -311,7 +327,10 @@ static  bool PackOccupancyMulti(const std::vector<Box2x > & rectVec,  /// the se
       if (++pages > n) { pageVec.clear(); return 0; }
     trVec.resize(n);
     for (int i = 0; i < n; ++i)
-      trVec[i].tra = (Point2x::Construct(posiz[i]) + Point2x(gutter, gutter) * SCALAR_TYPE(0.5)) * cellSize - rectVec[i].min;
+    {
+      trVec[i].rotRad = turned[i] ? SCALAR_TYPE(M_PI / 2) : SCALAR_TYPE(0);
+      trVec[i].tra = (Point2x::Construct(posiz[i]) + Point2x(gutter, gutter) * SCALAR_TYPE(0.5)) * cellSize - placed[i].min;
+    }
     return pages;
   }
 
