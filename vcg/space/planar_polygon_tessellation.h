@@ -154,6 +154,23 @@ inline long double Orient2D(const Point2d &a, const Point2d &b, const Point2d &c
 	return Orient2DExact(a, b, c);
 }
 
+/// The floating-point stage of InCircle2D: true, with the determinant in \a det, when its
+/// sign is certain; false when \a a, \a b, \a c, \a d are too close to cocircular to tell.
+inline bool InCircle2DFilter(const Point2d &a, const Point2d &b, const Point2d &c, const Point2d &d, long double &det)
+{
+	const double adx = a.X() - d.X(), ady = a.Y() - d.Y();
+	const double bdx = b.X() - d.X(), bdy = b.Y() - d.Y();
+	const double cdx = c.X() - d.X(), cdy = c.Y() - d.Y();
+	const double bc1 = bdx * cdy, bc2 = cdx * bdy, ca1 = cdx * ady, ca2 = adx * cdy, ab1 = adx * bdy, ab2 = bdx * ady;
+	const double alift = adx * adx + ady * ady, blift = bdx * bdx + bdy * bdy, clift = cdx * cdx + cdy * cdy;
+	det = alift * (bc1 - bc2) + blift * (ca1 - ca2) + clift * (ab1 - ab2);
+	const double permanent = (std::abs(bc1) + std::abs(bc2)) * alift
+	                       + (std::abs(ca1) + std::abs(ca2)) * blift
+	                       + (std::abs(ab1) + std::abs(ab2)) * clift;
+	const double eps = std::numeric_limits<double>::epsilon() / 2;   // unit roundoff
+	return std::abs(det) > (10 + 96 * eps) * eps * permanent;   // Shewchuk's iccerrboundA
+}
+
 /// Positive when \a d is inside the circle through \a a, \a b, \a c (taken counterclockwise),
 /// negative when outside, zero when the four points are cocircular: the determinant of the
 /// incircle test, lifting each point onto the paraboloid x^2 + y^2.
@@ -165,32 +182,8 @@ inline long double Orient2D(const Point2d &a, const Point2d &b, const Point2d &c
 /// other however close to cocircular the points are, which a tolerance cannot promise.
 inline long double InCircle2D(const Point2d &a, const Point2d &b, const Point2d &c, const Point2d &d)
 {
-	const double adx = a.X() - d.X(), ady = a.Y() - d.Y();
-	const double bdx = b.X() - d.X(), bdy = b.Y() - d.Y();
-	const double cdx = c.X() - d.X(), cdy = c.Y() - d.Y();
-	const double bc1 = bdx * cdy, bc2 = cdx * bdy, ca1 = cdx * ady, ca2 = adx * cdy, ab1 = adx * bdy, ab2 = bdx * ady;
-	const double alift = adx * adx + ady * ady, blift = bdx * bdx + bdy * bdy, clift = cdx * cdx + cdy * cdy;
-	const double det = alift * (bc1 - bc2) + blift * (ca1 - ca2) + clift * (ab1 - ab2);
-	const double permanent = (std::abs(bc1) + std::abs(bc2)) * alift
-	                       + (std::abs(ca1) + std::abs(ca2)) * blift
-	                       + (std::abs(ab1) + std::abs(ab2)) * clift;
-	const double eps = std::numeric_limits<double>::epsilon() / 2;   // unit roundoff
-	if (std::abs(det) > (10 + 96 * eps) * eps * permanent)   // Shewchuk's iccerrboundA
-		return det;
-	return InCircle2DExact(a, b, c, d);
-}
-
-inline bool PointInTriangle(
-	const Point2d &point,
-	const Point2d &a,
-	const Point2d &b,
-	const Point2d &c,
-	long double winding,
-	long double epsilon)
-{
-	return winding * Orient2D(a, b, point) >= -epsilon
-		&& winding * Orient2D(b, c, point) >= -epsilon
-		&& winding * Orient2D(c, a, point) >= -epsilon;
+	long double det;
+	return InCircle2DFilter(a, b, c, d, det) ? det : InCircle2DExact(a, b, c, d);
 }
 
 struct IndexedPoint2
@@ -253,131 +246,6 @@ inline bool PointInContour(
 }
 
 } // namespace planar_polygon_detail
-
-/**
- * Triangulate one finite, simple 2D polygon with ear clipping.
- *
- * The input must be one boundary loop, without holes, repeated consecutive
- * points, or self-intersections. Output indices are local to points, retain
- * its winding, and are appended only on success. Collinear vertices are supported;
- * no zero-area triangles are emitted. False means the polygon is degenerate,
- * invalid, or could not be triangulated reliably, and leaves output unchanged.
- */
-template <class POINT_CONTAINER>
-bool TessellatePlanarPolygon2(const POINT_CONTAINER &points, std::vector<int> &output)
-{
-	using namespace planar_polygon_detail;
-	const size_t count = points.size();
-	if (count < 3)
-		return false;
-
-	// Work in translated double coordinates. Translation avoids losing the small
-	// differences that define the polygon when coordinates have a large offset.
-	std::vector<Point2d> p(count);
-	const double originX = double(points[0][0]);
-	const double originY = double(points[0][1]);
-	double scale = 0;
-	for (size_t i = 0; i < count; ++i) {
-		const double x = double(points[i][0]) - originX;
-		const double y = double(points[i][1]) - originY;
-		if (!std::isfinite(x) || !std::isfinite(y))
-			return false;
-		p[i] = Point2d(x, y);
-		scale = std::max(scale, std::max(std::abs(x), std::abs(y)));
-	}
-	if (!(scale > 0))
-		return false;
-
-	const long double scale2 = static_cast<long double>(scale) * scale;
-	const long double epsilon = scale2 * 64 * std::numeric_limits<double>::epsilon();
-	const long double edgeEpsilon2 = scale2 * 1024
-		* std::numeric_limits<double>::epsilon() * std::numeric_limits<double>::epsilon();
-
-	long double signedDoubleArea = 0;
-	for (size_t i = 0; i < count; ++i) {
-		const Point2d &a = p[i];
-		const Point2d &b = p[(i + 1) % count];
-		const long double dx = static_cast<long double>(b.X()) - static_cast<long double>(a.X());
-		const long double dy = static_cast<long double>(b.Y()) - static_cast<long double>(a.Y());
-		if (dx * dx + dy * dy <= edgeEpsilon2)
-			return false;
-		signedDoubleArea += static_cast<long double>(a.X()) * static_cast<long double>(b.Y()) -
-		                    static_cast<long double>(a.Y()) * static_cast<long double>(b.X());
-	}
-	if (std::abs(signedDoubleArea) <= epsilon * count)
-		return false;
-	const long double winding = signedDoubleArea > 0 ? 1 : -1;
-
-	std::vector<int> previous(count), next(count);
-	std::vector<unsigned char> active(count, 1);
-	for (size_t i = 0; i < count; ++i) {
-		previous[i] = int((i + count - 1) % count);
-		next[i] = int((i + 1) % count);
-	}
-
-	std::vector<int> triangles;
-	triangles.reserve(3 * (count - 2));
-	int current = 0;
-	int activeCount = int(count);
-	while (activeCount > 2) {
-		bool foundEar = false;
-		for (int attempts = 0; attempts < activeCount; ++attempts) {
-			const int before = previous[current];
-			const int after = next[current];
-			if (winding * Orient2D(p[before], p[current], p[after]) > epsilon) {
-				// Convexity alone is insufficient: another active vertex inside
-				// this triangle means the replacement diagonal is not an ear.
-				bool containsVertex = false;
-				for (size_t candidate = 0; candidate < count; ++candidate) {
-					if (!active[candidate] || int(candidate) == before
-						|| int(candidate) == current || int(candidate) == after)
-						continue;
-					if (PointInTriangle(
-							p[candidate], p[before], p[current], p[after], winding, epsilon)) {
-						containsVertex = true;
-						break;
-					}
-				}
-				if (!containsVertex) {
-					triangles.push_back(before);
-					triangles.push_back(current);
-					triangles.push_back(after);
-					next[before] = after;
-					previous[after] = before;
-					active[current] = 0;
-					current = after;
-					--activeCount;
-					foundEar = true;
-					break;
-				}
-			}
-			current = next[current];
-		}
-		if (!foundEar)
-			return false;
-	}
-
-	if (triangles.size() != 3 * (count - 2))
-		return false;
-
-	// Validate the postcondition independently from ear selection. Consistent
-	// winding and equal area reject overlaps, outside triangles, and gaps.
-	long double triangleDoubleArea = 0;
-	for (size_t i = 0; i < triangles.size(); i += 3) {
-		const long double area = winding * Orient2D(
-			p[triangles[i]], p[triangles[i + 1]], p[triangles[i + 2]]);
-		if (area <= epsilon)
-			return false;
-		triangleDoubleArea += area;
-	}
-	const long double areaTolerance = std::max(
-		std::abs(signedDoubleArea) * 1e-12L, epsilon * count * 4);
-	if (std::abs(triangleDoubleArea - std::abs(signedDoubleArea)) > areaTolerance)
-		return false;
-
-	output.insert(output.end(), triangles.begin(), triangles.end());
-	return true;
-}
 
 namespace planar_polygon_detail {
 
@@ -911,7 +779,9 @@ namespace planar_polygon_detail {
  * vertex k+1), the triangle across it (-1 for none) and how many constraints lie on it.
  * Every decision is an exact predicate (Orient2D, InCircle2D) on the input coordinates, used
  * as given: no translation, which would round collinear or cocircular points apart (the
- * caller may scale by a power of two, which is exact). Three vertices far outside the input enclose it, so every point falls inside a
+ * caller may scale by a power of two, which is exact). The coordinates must be of moderate
+ * magnitude, as ConstrainedDelaunayContours makes them (the largest about 1): the predicates
+ * assume that their products neither overflow nor underflow. Three vertices far outside the input enclose it, so every point falls inside a
  * triangle; they are outside every constraint and cannot be seen across one, so they do not
  * change the triangulation of a region bounded by constraints, and the region is then
  * extracted by parity.
@@ -926,6 +796,7 @@ struct ConstrainedDelaunay2
 	std::vector<std::array<int, 3>> tv, tn, tc;   // per triangle: vertices, neighbors, constraint counts
 	std::vector<int> vt;                          // per vertex: a triangle having it, -1 before its insertion
 	int last = 0;                                 // where the next point location starts
+	std::vector<std::pair<int, int>> flips;       // Insert's queue of edges to legalize, reused
 	int superBase = 0;                            // index of the first enclosing vertex
 
 	static int Nx(int k) { return k == 2 ? 0 : k + 1; }
@@ -941,8 +812,15 @@ struct ConstrainedDelaunay2
 			hi = Point2d(std::max(hi.X(), q.X()), std::max(hi.Y(), q.Y()));
 		}
 		const Point2d c = (lo + hi) * 0.5;
-		const double m = std::max({ hi.X() - lo.X(), hi.Y() - lo.Y(), std::abs(c.X()) * 1e-12, 1e-300 });
+		// The extent, or for input with none (a single point) a size its coordinates can
+		// still resolve 1e3 times over, so that the enclosing vertices stay distinct from it.
+		double m = std::max({ hi.X() - lo.X(), hi.Y() - lo.Y(), 1e-12 * std::max(std::abs(c.X()), std::abs(c.Y())) });
+		if (m == 0) m = 1;
 		superBase = int(p.size());
+		p.reserve(p.size() + 3);
+		const size_t triangles = 2 * p.size() + 1;   // n points and 3 enclosing vertices
+		tv.reserve(triangles); tn.reserve(triangles); tc.reserve(triangles);
+		flips.reserve(64);
 		p.push_back(c + Point2d(-1e3 * m, -1e3 * m));
 		p.push_back(c + Point2d(1e3 * m, -1e3 * m));
 		p.push_back(c + Point2d(0, 1e3 * m));
@@ -1037,7 +915,7 @@ struct ConstrainedDelaunay2
 			if (next < 0) { if (zeros == 0) on = -1; break; }
 			t = next;
 		}
-		std::vector<std::pair<int, int>> queue;
+		std::vector<std::pair<int, int>> &queue = flips;
 		const std::array<int, 3> V = tv[size_t(t)], N = tn[size_t(t)], C = tc[size_t(t)];
 		if (on < 0) {   // inside: (a, b, c) becomes (a, b, q), (b, c, q), (c, a, q)
 			const int a = V[0], b = V[1], c = V[2];
@@ -1072,7 +950,10 @@ struct ConstrainedDelaunay2
 	void InsertAll()
 	{
 		const int n = superBase;
-		if (n == 0) return;
+		if (n <= 64) {   // a polygon face, typically: the order cannot matter, and seeding would dominate
+			for (int i = 0; i < n; ++i) Insert(i);
+			return;
+		}
 		std::vector<int> order(static_cast<size_t>(n));
 		for (int i = 0; i < n; ++i) order[size_t(i)] = i;
 		std::mt19937 rng(0x5eed);
@@ -1120,6 +1001,11 @@ struct ConstrainedDelaunay2
 	/// already inserted away from a vertex, leaving the triangulation valid but incomplete.
 	bool InsertSegment(int a0, int b0)
 	{
+		int t0, k0;
+		if (a0 != b0 && FindEdge(a0, b0, t0, k0)) {   // the usual case: already an edge
+			Constrain(a0, b0);
+			return true;
+		}
 		std::vector<std::pair<int, int>> pending{ { a0, b0 } };
 		while (!pending.empty()) {
 			const auto [a, b] = pending.back();
@@ -1192,7 +1078,10 @@ struct ConstrainedDelaunay2
 	std::vector<int> EvenOddRegion() const
 	{
 		std::vector<signed char> parity(tv.size(), -1);
-		std::vector<int> stack{ vt[size_t(superBase)] }, out;
+		std::vector<int> stack, out;
+		stack.reserve(tv.size());
+		out.reserve(3 * tv.size());
+		stack.push_back(vt[size_t(superBase)]);
 		parity[size_t(stack[0])] = 0;
 		while (!stack.empty()) {
 			const int t = stack.back();
@@ -1224,6 +1113,10 @@ bool ConstrainedDelaunayContours(const CONTOUR_CONTAINER &contours, std::vector<
 {
 	std::vector<Point2d> input;
 	std::vector<std::pair<int, int>> segments;
+	size_t total = 0;
+	for (const auto &contour : contours) total += contour.size();
+	input.reserve(total);
+	segments.reserve(total);
 	for (const auto &contour : contours) {
 		if (contour.size() < 3) return false;
 		const int first = int(input.size()), n = int(contour.size());
@@ -1275,6 +1168,85 @@ bool ConstrainedDelaunayContours(const CONTOUR_CONTAINER &contours, std::vector<
 }
 
 } // namespace planar_polygon_detail
+
+/**
+ * Triangulate one finite, simple 2D polygon, as its constrained Delaunay triangulation.
+ *
+ * The input must be one boundary loop without holes, repeated points, or a vertex
+ * touching or crossing another edge. The result is a triangulation of the polygon's
+ * own vertices: n-2 triangles, every edge a polygon side or a diagonal, every vertex
+ * used, which is what a polygonal mesh face needs (each corner is a mesh vertex).
+ * Collinear vertices are supported; no zero-area triangles are emitted. Every
+ * decision is exact. Output indices are local to points, retain its winding, and are
+ * appended only on success. False means the polygon is degenerate or not simple, and
+ * leaves output unchanged.
+ */
+template <class POINT_CONTAINER>
+bool TessellatePlanarPolygon2(const POINT_CONTAINER &points, std::vector<int> &output)
+{
+	using namespace planar_polygon_detail;
+	const size_t count = points.size();
+	if (count < 3)
+		return false;
+	if (count == 4) {
+		// Quads, most polygon faces, decided directly. With all four corners turning the same
+		// way the quad is convex and the diagonal is the Delaunay one; nearly cocircular (a
+		// rectangle) both are, and the shorter is taken. With one corner turning the other way
+		// it is reflex and the diagonal starts there. A corner with no turn, or two each way
+		// (a bowtie), is left to the general path.
+		Point2d q[4];
+		for (int i = 0; i < 4; ++i) {
+			q[i] = Point2d(static_cast<double>(points[size_t(i)][0]), static_cast<double>(points[size_t(i)][1]));
+			if (!std::isfinite(q[i].X()) || !std::isfinite(q[i].Y())) return false;
+		}
+		int sign[4], positive = 0, negative = 0;
+		for (int i = 0; i < 4; ++i) {
+			const long double o = Orient2D(q[(i + 3) % 4], q[i], q[(i + 1) % 4]);
+			sign[i] = (o > 0) - (o < 0);
+			positive += sign[i] > 0;
+			negative += sign[i] < 0;
+		}
+		int from = -1;   // the diagonal from corner 'from' to 'from + 2'
+		if (positive == 4 || negative == 4) {
+			long double det;
+			if (InCircle2DFilter(q[0], q[1], q[2], q[3], det))
+				from = (positive == 4) == (det > 0) ? 1 : 0;   // q[3] inside the circle of q[0..2]: diagonal 1-3
+			else
+				from = (q[0] - q[2]).SquaredNorm() > (q[1] - q[3]).SquaredNorm() ? 1 : 0;
+		}
+		else if (positive + negative == 4 && (positive == 1 || negative == 1))
+			for (int i = 0; i < 4; ++i)
+				if (sign[i] == (positive == 1 ? 1 : -1)) from = i;
+		if (from >= 0) {
+			const int a = from, b = (from + 1) % 4, c = (from + 2) % 4, d = (from + 3) % 4;
+			output.insert(output.end(), { a, b, c, c, d, a });
+			return true;
+		}
+	}
+	std::vector<std::vector<Point2d>> contour(1);
+	for (const auto &q : points)
+		contour[0].push_back(Point2d(static_cast<double>(q[0]), static_cast<double>(q[1])));
+	std::vector<int> triangles;
+	if (!ConstrainedDelaunayContours(contour, triangles) || triangles.size() != 3 * (count - 2))
+		return false;
+	// n-2 triangles on all n vertices only for a simple polygon: a repeated point leaves an
+	// index unused, a vertex on an edge splits it into one more triangle.
+	std::vector<unsigned char> used(count, 0);
+	for (int i : triangles) used[size_t(i)] = 1;
+	if (std::find(used.begin(), used.end(), 0) != used.end())
+		return false;
+	// The winding is the turn at the lowest vertex, which a simple polygon makes strictly.
+	const std::vector<Point2d> &p = contour[0];
+	size_t low = 0;
+	for (size_t i = 1; i < count; ++i)
+		if (p[i].Y() < p[low].Y() || (p[i].Y() == p[low].Y() && p[i].X() < p[low].X()))
+			low = i;
+	if (Orient2D(p[(low + count - 1) % count], p[low], p[(low + 1) % count]) < 0)
+		for (size_t i = 0; i < triangles.size(); i += 3)
+			std::swap(triangles[i + 1], triangles[i + 2]);
+	output.insert(output.end(), triangles.begin(), triangles.end());
+	return true;
+}
 
 /**
  * Triangulate finite, simple 2D contours using the even-odd fill rule, as their
@@ -1405,7 +1377,7 @@ bool TessellatePlanarContours3(const CONTOUR_CONTAINER &contours, std::vector<in
  * Triangulate one finite polygon embedded in 3D.
  *
  * The preferred path projects along the dominant component of its Newell
- * normal and uses the validated 2D ear clipper above. Real-world polygon meshes
+ * normal and uses TessellatePlanarPolygon2 above. Real-world polygon meshes
  * frequently contain non-planar, degenerate, or self-intersecting faces, so a
  * failed projection is not a fatal error: quads are split along their shorter
  * diagonal and larger polygons use a deterministic fan. Such a fallback may
