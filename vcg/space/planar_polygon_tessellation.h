@@ -45,43 +45,89 @@ namespace vcg {
 /*@{*/
 namespace planar_polygon_detail {
 
+/// Floating-point expansions (Shewchuk 1997): a number held exactly as a sum of doubles,
+/// nonoverlapping and in increasing magnitude, so that the last component carries the sign
+/// of the whole. Used only by the exact fallbacks of the predicates below, which run when
+/// their floating-point filter cannot decide (nearly degenerate input), so they favor brevity
+/// over speed. Exactness assumes IEEE double arithmetic (no -ffast-math), a correctly rounded
+/// std::fma, and no overflow or underflow.
+typedef std::vector<double> Expansion;
+
+/// Add \a q to the expansion \a e, exactly (Shewchuk's Grow-Expansion, dropping zeros).
+inline void GrowExpansion(Expansion &e, double q)
+{
+	size_t n = 0;
+	for (size_t i = 0; i < e.size(); ++i) {
+		const double h = e[i], s = q + h, bv = s - q;
+		const double err = (q - (s - bv)) + (h - bv);
+		if (err != 0) e[n++] = err;
+		q = s;
+	}
+	e.resize(n);
+	if (q != 0) e.push_back(q);
+}
+
+/// x - y, exactly, as an expansion of at most two components.
+inline Expansion ExpansionDiff(double x, double y)
+{
+	Expansion e;
+	GrowExpansion(e, x);
+	GrowExpansion(e, -y);
+	return e;
+}
+
+/// e + s * f, exactly; s is +1 or -1.
+inline Expansion ExpansionSum(Expansion e, const Expansion &f, double s = 1)
+{
+	for (double q : f) GrowExpansion(e, s * q);
+	return e;
+}
+
+/// e * f, exactly: each product of two components is p + err, with err from std::fma.
+inline Expansion ExpansionProduct(const Expansion &e, const Expansion &f)
+{
+	Expansion r;
+	for (double a : e)
+		for (double b : f) {
+			const double p = a * b;
+			GrowExpansion(r, p);
+			GrowExpansion(r, std::fma(a, b, -p));
+		}
+	return r;
+}
+
+/// The value of an expansion, approximately, with its sign exact.
+inline long double ExpansionEstimate(const Expansion &e)
+{
+	return e.empty() ? 0.0L : static_cast<long double>(e.back());
+}
+
 /// The exact part of Orient2D, apart so that the filtered test stays small enough to be
 /// inlined in the tessellators' inner loops; nearly collinear points are rare.
 inline long double Orient2DExact(const Point2d &a, const Point2d &b, const Point2d &c)
 {
-	// Exact: each difference is hi + lo, each product of two parts is p + e, and the
-	// sixteen terms are summed into a nonoverlapping expansion (increasing magnitude),
-	// whose largest nonzero component carries the sign of the whole.
-	auto twoDiff = [](double x, double y, double &lo) {
-		const double s = x - y, bv = x - s;
-		lo = (x - (s + bv)) + (bv - y);
-		return s;
+	return ExpansionEstimate(ExpansionSum(
+		ExpansionProduct(ExpansionDiff(b.X(), a.X()), ExpansionDiff(c.Y(), a.Y())),
+		ExpansionProduct(ExpansionDiff(b.Y(), a.Y()), ExpansionDiff(c.X(), a.X())), -1));
+}
+
+/// The exact part of InCircle2D: the same determinant, from exact differences, products and
+/// sums. Its sign is exact; its value only approximate.
+inline long double InCircle2DExact(const Point2d &a, const Point2d &b, const Point2d &c, const Point2d &d)
+{
+	const Expansion adx = ExpansionDiff(a.X(), d.X()), ady = ExpansionDiff(a.Y(), d.Y());
+	const Expansion bdx = ExpansionDiff(b.X(), d.X()), bdy = ExpansionDiff(b.Y(), d.Y());
+	const Expansion cdx = ExpansionDiff(c.X(), d.X()), cdy = ExpansionDiff(c.Y(), d.Y());
+	const auto cross = [](const Expansion &ux, const Expansion &uy, const Expansion &vx, const Expansion &vy) {
+		return ExpansionSum(ExpansionProduct(ux, vy), ExpansionProduct(uy, vx), -1);
 	};
-	double dxb[2], dyc[2], dyb[2], dxc[2];
-	dxb[0] = twoDiff(b.X(), a.X(), dxb[1]);
-	dyc[0] = twoDiff(c.Y(), a.Y(), dyc[1]);
-	dyb[0] = twoDiff(b.Y(), a.Y(), dyb[1]);
-	dxc[0] = twoDiff(c.X(), a.X(), dxc[1]);
-	double expansion[16];   // sixteen terms never need more components than that
-	int size = 0;
-	auto add = [&expansion, &size](double q) {   // Shewchuk's Grow-Expansion
-		int n = 0;
-		for (int i = 0; i < size; ++i) {
-			const double h = expansion[i], s = q + h, bv = s - q;
-			const double err = (q - (s - bv)) + (h - bv);
-			if (err != 0) expansion[n++] = err;
-			q = s;
-		}
-		size = n;
-		if (q != 0) expansion[size++] = q;
+	const auto lift = [](const Expansion &x, const Expansion &y) {
+		return ExpansionSum(ExpansionProduct(x, x), ExpansionProduct(y, y));
 	};
-	for (int i = 0; i < 2; ++i)
-		for (int j = 0; j < 2; ++j) {
-			const double p = dxb[i] * dyc[j], m = dyb[i] * dxc[j];
-			add(p); add(std::fma(dxb[i], dyc[j], -p));
-			add(-m); add(-std::fma(dyb[i], dxc[j], -m));
-		}
-	return size == 0 ? 0.0L : static_cast<long double>(expansion[size - 1]);
+	Expansion det = ExpansionProduct(lift(adx, ady), cross(bdx, bdy, cdx, cdy));
+	det = ExpansionSum(det, ExpansionProduct(lift(bdx, bdy), cross(cdx, cdy, adx, ady)));
+	det = ExpansionSum(det, ExpansionProduct(lift(cdx, cdy), cross(adx, ady, bdx, bdy)));
+	return ExpansionEstimate(det);
 }
 
 /// Twice the signed area of the triangle (a, b, c): positive when it turns
@@ -105,6 +151,32 @@ inline long double Orient2D(const Point2d &a, const Point2d &b, const Point2d &c
 	if (std::abs(det) >= (3 + 16 * eps) * eps * (std::abs(l) + std::abs(r)))
 		return det;
 	return Orient2DExact(a, b, c);
+}
+
+/// Positive when \a d is inside the circle through \a a, \a b, \a c (taken counterclockwise),
+/// negative when outside, zero when the four points are cocircular: the determinant of the
+/// incircle test, lifting each point onto the paraboloid x^2 + y^2.
+///
+/// The sign is exact, like Orient2D's (Shewchuk's adaptive test, first stage): the
+/// determinant is computed in double with a bound on its rounding error, and recomputed
+/// exactly when it does not clear it. The value is only approximate. If \a a, \a b, \a c
+/// turn clockwise the sign is reversed. Delaunay decisions taken with it agree with each
+/// other however close to cocircular the points are, which a tolerance cannot promise.
+inline long double InCircle2D(const Point2d &a, const Point2d &b, const Point2d &c, const Point2d &d)
+{
+	const double adx = a.X() - d.X(), ady = a.Y() - d.Y();
+	const double bdx = b.X() - d.X(), bdy = b.Y() - d.Y();
+	const double cdx = c.X() - d.X(), cdy = c.Y() - d.Y();
+	const double bc1 = bdx * cdy, bc2 = cdx * bdy, ca1 = cdx * ady, ca2 = adx * cdy, ab1 = adx * bdy, ab2 = bdx * ady;
+	const double alift = adx * adx + ady * ady, blift = bdx * bdx + bdy * bdy, clift = cdx * cdx + cdy * cdy;
+	const double det = alift * (bc1 - bc2) + blift * (ca1 - ca2) + clift * (ab1 - ab2);
+	const double permanent = (std::abs(bc1) + std::abs(bc2)) * alift
+	                       + (std::abs(ca1) + std::abs(ca2)) * blift
+	                       + (std::abs(ab1) + std::abs(ab2)) * clift;
+	const double eps = std::numeric_limits<double>::epsilon() / 2;   // unit roundoff
+	if (std::abs(det) > (10 + 96 * eps) * eps * permanent)   // Shewchuk's iccerrboundA
+		return det;
+	return InCircle2DExact(a, b, c, d);
 }
 
 inline bool PointInTriangle(
@@ -708,8 +780,8 @@ struct SteinerPoint
  * the improvements described by Shewchuk 2002).
  *
  * \a points are the vertices, \a tris counterclockwise triples, Delaunay with respect to
- * their boundary edges (FlipToConstrainedDelaunay, or TessellatePlanarContours2 with
- * delaunay set). The boundary is the edges that have one triangle; it is the only
+ * their boundary edges (FlipToConstrainedDelaunay, or TessellatePlanarContours2).
+ * The boundary is the edges that have one triangle; it is the only
  * constraint. Added points are appended to \a points, the triangulation is rewritten in
  * \a tris, and each added point is described in \a added.
  *
@@ -1044,25 +1116,23 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 	return steiner;
 }
 
+namespace planar_polygon_detail {
+
 /**
- * Triangulate finite, simple 2D contours using the even-odd fill rule.
+ * The tessellation behind TessellatePlanarContours2 and TessellatePlanarContours3, with the
+ * same contract: holes bridged into their outer contour, then ear clipping, the approach
+ * popularized by FIST and Mapbox earcut.hpp. With \a flip the result is flipped to the
+ * constrained Delaunay triangulation in the plane of the contours; without, it is left for
+ * the caller to flip in a metric of its own.
  *
- * Contours may have arbitrary winding and order and may describe disconnected
- * regions, holes, and islands nested to any depth. They must not cross, touch,
- * overlap, or contain repeated points. Output indices address the input points
- * flattened in contour order and all triangles are counter-clockwise. False
- * means that the input is invalid or cannot be triangulated reliably and leaves
- * output unchanged.
- *
- * Hole elimination follows the bridge-and-ear-clipping approach popularized by
- * FIST and Mapbox earcut.hpp. This implementation deliberately favors validation
- * and a small vcglib-style API over recovery of malformed polygon data.
+ * Quadratic in the points and cubic in the holes: to be replaced by a direct constrained
+ * Delaunay construction (MeshLab's docs/design/proposals/planar_cdt.md).
  */
 template <class CONTOUR_CONTAINER>
-bool TessellatePlanarContours2(
+bool EarClipContours(
 	const CONTOUR_CONTAINER &inputContours,
 	std::vector<int> &output,
-	bool delaunay = false)
+	bool flip)
 {
 	using namespace planar_polygon_detail;
 	if (inputContours.empty())
@@ -1213,7 +1283,7 @@ bool TessellatePlanarContours2(
 		|| std::abs(triangleDoubleArea - expectedDoubleArea) > areaTolerance)
 		return false;
 
-	if (delaunay)   // ear clipping guarantees validity, not quality: long contours give fans of slivers
+	if (flip)   // ear clipping guarantees validity, not quality: long contours give fans of slivers
 		FlipToConstrainedDelaunay(triangles, {},
 			[&](int a, int b, int c) { return Orient2D(flatPoints[size_t(a)], flatPoints[size_t(b)], flatPoints[size_t(c)]); },
 			[&](int a, int b) { return (flatPoints[size_t(a)] - flatPoints[size_t(b)]).SquaredNorm(); });
@@ -1221,16 +1291,33 @@ bool TessellatePlanarContours2(
 	return true;
 }
 
+} // namespace planar_polygon_detail
+
 /**
- * Project and triangulate finite, coplanar 3D contours with even-odd filling.
- * Output indices address the input points flattened in contour order. Triangle
- * winding follows the Newell normal of the first non-degenerate contour.
+ * Triangulate finite, simple 2D contours using the even-odd fill rule, as their
+ * constrained Delaunay triangulation.
+ *
+ * Contours may have arbitrary winding and order and may describe disconnected
+ * regions, holes, and islands nested to any depth. They must not cross, touch,
+ * overlap, or contain repeated points. Output indices address the input points
+ * flattened in contour order and all triangles are counter-clockwise. False
+ * means that the input is invalid or cannot be triangulated reliably and leaves
+ * output unchanged.
  */
 template <class CONTOUR_CONTAINER>
-bool TessellatePlanarContours3(
-	const CONTOUR_CONTAINER &contours,
-	std::vector<int> &output,
-	bool delaunay = false)
+bool TessellatePlanarContours2(const CONTOUR_CONTAINER &inputContours, std::vector<int> &output)
+{
+	return planar_polygon_detail::EarClipContours(inputContours, output, true);
+}
+
+/**
+ * Project and triangulate finite, coplanar 3D contours with even-odd filling, as their
+ * constrained Delaunay triangulation in their plane (angles measured in 3D, not in the
+ * projection). Output indices address the input points flattened in contour order.
+ * Triangle winding follows the Newell normal of the first non-degenerate contour.
+ */
+template <class CONTOUR_CONTAINER>
+bool TessellatePlanarContours3(const CONTOUR_CONTAINER &contours, std::vector<int> &output)
 {
 	if (contours.empty())
 		return false;
@@ -1299,9 +1386,9 @@ bool TessellatePlanarContours3(
 		}
 	}
 	std::vector<int> triangles;
-	if (!TessellatePlanarContours2(projected, triangles))
+	if (!planar_polygon_detail::EarClipContours(projected, triangles, false))
 		return false;
-	if (delaunay) {
+	{
 		// The projection along an axis keeps orientations, so convexity is decided on it
 		// exactly, but not angles: those are measured on the contours themselves.
 		std::vector<Point2d> flatProjected;

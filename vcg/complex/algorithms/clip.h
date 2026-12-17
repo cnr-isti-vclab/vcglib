@@ -472,7 +472,7 @@ int CapPlanarBoundary(
     std::vector< std::vector<Point2<ScalarType> > > part;
     for (size_t i : group) part.push_back(contours[i]);
     std::vector<int> tri;
-    if (!TessellatePlanarContours2(part, tri, true) || tri.size() < 3) return false;
+    if (!TessellatePlanarContours2(part, tri) || tri.size() < 3) return false;
     std::vector<Point2d> points;
     for (const auto &c : part) for (const auto &q : c) points.push_back(Point2d(q[0], q[1]));
     const size_t inputCount = points.size();
