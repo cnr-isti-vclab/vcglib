@@ -140,19 +140,10 @@ public:
         return pieceOf.empty() ? 0 : 1 + *std::max_element(pieceOf.begin(), pieceOf.end());
     }
 
-private:
-    /// The triangles from `i` up to the root of its piece, both included.
-    static std::vector<int> PathToRoot(const std::vector<int> &parent, int i)
-    {
-        std::vector<int> path;
-        for (; i != -1; i = parent[i])
-            path.push_back(i);
-        return path;
-    }
-
     /// Numbers the pieces of the forest `parent` from 0, in the order of their roots, and
-    /// writes each triangle's piece to `pieceOf`. The forest must have no cycle.
-    static void LabelPieces(const std::vector<int> &parent, std::vector<int> &pieceOf)
+    /// writes each triangle's piece to `pieceOf`. The forest must have no cycle. Returns the
+    /// number of pieces.
+    static int LabelPieces(const std::vector<int> &parent, std::vector<int> &pieceOf)
     {
         const int n = int(parent.size());
         std::vector<int> rootPiece(n, -1);
@@ -167,6 +158,17 @@ private:
                 r = parent[r];
             pieceOf[i] = rootPiece[r];
         }
+        return count;
+    }
+
+private:
+    /// The triangles from `i` up to the root of its piece, both included.
+    static std::vector<int> PathToRoot(const std::vector<int> &parent, int i)
+    {
+        std::vector<int> path;
+        for (; i != -1; i = parent[i])
+            path.push_back(i);
+        return path;
     }
 };
 
