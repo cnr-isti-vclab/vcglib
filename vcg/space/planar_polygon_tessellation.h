@@ -33,8 +33,6 @@
 #include <queue>
 #include <random>
 #include <set>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 #include <vcg/space/point2.h>
@@ -49,86 +47,100 @@ namespace planar_polygon_detail {
 /// Floating-point expansions (Shewchuk 1997): a number held exactly as a sum of doubles,
 /// nonoverlapping and in increasing magnitude, so that the last component carries the sign
 /// of the whole. Used only by the exact fallbacks of the predicates below, which run when
-/// their floating-point filter cannot decide (nearly degenerate input), so they favor brevity
-/// over speed. Exactness assumes IEEE double arithmetic (no -ffast-math), a correctly rounded
-/// std::fma, and no overflow or underflow.
-typedef std::vector<double> Expansion;
-
-/// Add \a q to the expansion \a e, exactly (Shewchuk's Grow-Expansion, dropping zeros).
-inline void GrowExpansion(Expansion &e, double q)
+/// their floating-point filter cannot decide (nearly degenerate input). Exactness assumes
+/// IEEE double arithmetic (no -ffast-math), a correctly rounded std::fma, and no overflow or
+/// underflow.
+///
+/// The capacity N is the most components the operations producing it can give, so that
+/// the expansions live on the stack: cocircular input (points on a circle, grid points)
+/// sends most incircle tests here, and heap allocations used to dominate them. Zeros are
+/// dropped, so the components actually used stay few (a handful for an incircle) and the
+/// quadratic operations below stay cheap.
+template <int N>
+struct Expansion
 {
-	size_t n = 0;
-	for (size_t i = 0; i < e.size(); ++i) {
-		const double h = e[i], s = q + h, bv = s - q;
-		const double err = (q - (s - bv)) + (h - bv);
-		if (err != 0) e[n++] = err;
-		q = s;
+	double c[N];
+	int n = 0;
+
+	/// Add \a q, exactly (Shewchuk's Grow-Expansion, dropping zeros). Gives at most one
+	/// more component.
+	void Grow(double q)
+	{
+		int k = 0;
+		for (int i = 0; i < n; ++i) {
+			const double h = c[i], s = q + h, bv = s - q;
+			const double err = (q - (s - bv)) + (h - bv);
+			if (err != 0) c[k++] = err;
+			q = s;
+		}
+		n = k;
+		if (q != 0) c[n++] = q;
 	}
-	e.resize(n);
-	if (q != 0) e.push_back(q);
-}
+	/// The value, approximately, with its sign exact.
+	long double Estimate() const { return n == 0 ? 0.0L : static_cast<long double>(c[n - 1]); }
+};
 
 /// x - y, exactly, as an expansion of at most two components.
-inline Expansion ExpansionDiff(double x, double y)
+inline Expansion<2> ExpansionDiff(double x, double y)
 {
-	Expansion e;
-	GrowExpansion(e, x);
-	GrowExpansion(e, -y);
+	Expansion<2> e;
+	e.Grow(x);
+	e.Grow(-y);
 	return e;
 }
 
 /// e + s * f, exactly; s is +1 or -1.
-inline Expansion ExpansionSum(Expansion e, const Expansion &f, double s = 1)
+template <int N, int M>
+Expansion<N + M> ExpansionSum(const Expansion<N> &e, const Expansion<M> &f, double s = 1)
 {
-	for (double q : f) GrowExpansion(e, s * q);
-	return e;
-}
-
-/// e * f, exactly: each product of two components is p + err, with err from std::fma.
-inline Expansion ExpansionProduct(const Expansion &e, const Expansion &f)
-{
-	Expansion r;
-	for (double a : e)
-		for (double b : f) {
-			const double p = a * b;
-			GrowExpansion(r, p);
-			GrowExpansion(r, std::fma(a, b, -p));
-		}
+	Expansion<N + M> r;
+	std::copy(e.c, e.c + e.n, r.c);
+	r.n = e.n;
+	for (int i = 0; i < f.n; ++i) r.Grow(s * f.c[i]);
 	return r;
 }
 
-/// The value of an expansion, approximately, with its sign exact.
-inline long double ExpansionEstimate(const Expansion &e)
+/// e * f, exactly: each product of two components is p + err, with err from std::fma.
+template <int N, int M>
+Expansion<2 * N * M> ExpansionProduct(const Expansion<N> &e, const Expansion<M> &f)
 {
-	return e.empty() ? 0.0L : static_cast<long double>(e.back());
+	Expansion<2 * N * M> r;
+	for (int i = 0; i < e.n; ++i)
+		for (int j = 0; j < f.n; ++j) {
+			const double p = e.c[i] * f.c[j];
+			r.Grow(p);
+			r.Grow(std::fma(e.c[i], f.c[j], -p));
+		}
+	return r;
 }
 
 /// The exact part of Orient2D, apart so that the filtered test stays small enough to be
 /// inlined in the tessellators' inner loops; nearly collinear points are rare.
 inline long double Orient2DExact(const Point2d &a, const Point2d &b, const Point2d &c)
 {
-	return ExpansionEstimate(ExpansionSum(
+	return ExpansionSum(
 		ExpansionProduct(ExpansionDiff(b.X(), a.X()), ExpansionDiff(c.Y(), a.Y())),
-		ExpansionProduct(ExpansionDiff(b.Y(), a.Y()), ExpansionDiff(c.X(), a.X())), -1));
+		ExpansionProduct(ExpansionDiff(b.Y(), a.Y()), ExpansionDiff(c.X(), a.X())), -1).Estimate();
 }
 
 /// The exact part of InCircle2D: the same determinant, from exact differences, products and
-/// sums. Its sign is exact; its value only approximate.
+/// sums. Its sign is exact; its value only approximate. About 40 KB of stack at most.
 inline long double InCircle2DExact(const Point2d &a, const Point2d &b, const Point2d &c, const Point2d &d)
 {
-	const Expansion adx = ExpansionDiff(a.X(), d.X()), ady = ExpansionDiff(a.Y(), d.Y());
-	const Expansion bdx = ExpansionDiff(b.X(), d.X()), bdy = ExpansionDiff(b.Y(), d.Y());
-	const Expansion cdx = ExpansionDiff(c.X(), d.X()), cdy = ExpansionDiff(c.Y(), d.Y());
-	const auto cross = [](const Expansion &ux, const Expansion &uy, const Expansion &vx, const Expansion &vy) {
+	const Expansion<2> adx = ExpansionDiff(a.X(), d.X()), ady = ExpansionDiff(a.Y(), d.Y());
+	const Expansion<2> bdx = ExpansionDiff(b.X(), d.X()), bdy = ExpansionDiff(b.Y(), d.Y());
+	const Expansion<2> cdx = ExpansionDiff(c.X(), d.X()), cdy = ExpansionDiff(c.Y(), d.Y());
+	const auto cross = [](const Expansion<2> &ux, const Expansion<2> &uy, const Expansion<2> &vx, const Expansion<2> &vy) {
 		return ExpansionSum(ExpansionProduct(ux, vy), ExpansionProduct(uy, vx), -1);
 	};
-	const auto lift = [](const Expansion &x, const Expansion &y) {
+	const auto lift = [](const Expansion<2> &x, const Expansion<2> &y) {
 		return ExpansionSum(ExpansionProduct(x, x), ExpansionProduct(y, y));
 	};
-	Expansion det = ExpansionProduct(lift(adx, ady), cross(bdx, bdy, cdx, cdy));
-	det = ExpansionSum(det, ExpansionProduct(lift(bdx, bdy), cross(cdx, cdy, adx, ady)));
-	det = ExpansionSum(det, ExpansionProduct(lift(cdx, cdy), cross(adx, ady, bdx, bdy)));
-	return ExpansionEstimate(det);
+	const auto det = ExpansionSum(ExpansionSum(
+		ExpansionProduct(lift(adx, ady), cross(bdx, bdy, cdx, cdy)),
+		ExpansionProduct(lift(bdx, bdy), cross(cdx, cdy, adx, ady))),
+		ExpansionProduct(lift(cdx, cdy), cross(adx, ady, bdx, bdy)));
+	return det.Estimate();
 }
 
 /// Twice the signed area of the triangle (a, b, c): positive when it turns
@@ -245,9 +257,76 @@ inline bool PointInContour(
 	return inside;
 }
 
-} // namespace planar_polygon_detail
+/// A hash map from edges, each a pair of vertex indices packed into one key, to values:
+/// open addressing with linear probing in one array, so that inserting and erasing, which
+/// the refinement does for every edge it rewrites, allocate nothing (std::unordered_map
+/// allocated a node each time, and that dominated the refinement). Kept at most half full;
+/// erasing shifts the following entries back, so no tombstones build up.
+template <class V>
+struct EdgeMap
+{
+	static constexpr std::uint64_t Empty = ~std::uint64_t(0);   // the edge (-1, -1), never used
+	std::vector<std::pair<std::uint64_t, V>> slot;
+	size_t used = 0;
+	int shift = 64;
 
-namespace planar_polygon_detail {
+	/// The key of the directed edge (a, b).
+	static std::uint64_t Key(int a, int b) { return (std::uint64_t(std::uint32_t(a)) << 32) | std::uint32_t(b); }
+	/// The key of the undirected edge {a, b}.
+	static std::uint64_t UndirectedKey(int a, int b) { return Key(std::min(a, b), std::max(a, b)); }
+	/// Where key k is, or the empty slot where it would go; the table must not be empty.
+	size_t Slot(std::uint64_t k) const
+	{
+		const size_t mask = slot.size() - 1;
+		size_t i = size_t((k * 0x9E3779B97F4A7C15ULL) >> shift);   // Fibonacci hashing
+		while (slot[i].first != k && slot[i].first != Empty) i = (i + 1) & mask;
+		return i;
+	}
+	/// The value of key k, or null when it is absent.
+	const V *Find(std::uint64_t k) const
+	{
+		if (slot.empty()) return nullptr;
+		const size_t i = Slot(k);
+		return slot[i].first == k ? &slot[i].second : nullptr;
+	}
+	bool Contains(std::uint64_t k) const { return Find(k) != nullptr; }
+	/// The value of key k, inserted as V() when absent.
+	V &operator[](std::uint64_t k)
+	{
+		if (2 * (used + 1) > slot.size()) Rehash(slot.empty() ? 16 : 2 * slot.size());
+		const size_t i = Slot(k);
+		if (slot[i].first == Empty) { slot[i] = { k, V() }; ++used; }
+		return slot[i].second;
+	}
+	/// Remove key k, if present.
+	void Erase(std::uint64_t k)
+	{
+		if (slot.empty()) return;
+		const size_t mask = slot.size() - 1;
+		size_t i = Slot(k);
+		if (slot[i].first != k) return;
+		for (size_t j = (i + 1) & mask; slot[j].first != Empty; j = (j + 1) & mask) {
+			// The entry at j may fill the hole at i unless its home slot lies after i.
+			const size_t home = size_t((slot[j].first * 0x9E3779B97F4A7C15ULL) >> shift);
+			if (((j - home) & mask) >= ((j - i) & mask)) { slot[i] = slot[j]; i = j; }
+		}
+		slot[i].first = Empty;
+		--used;
+	}
+	/// Room for n entries without rehashing.
+	void Reserve(size_t n) { if (2 * n > slot.size()) { size_t size = 16; while (size < 2 * n) size *= 2; Rehash(size); } }
+	/// Move every entry into a table of \a size slots, a power of two.
+	void Rehash(size_t size)
+	{
+		std::vector<std::pair<std::uint64_t, V>> old(size, { Empty, V() });
+		old.swap(slot);
+		shift = 64;
+		for (size_t s = size; s > 1; s /= 2) --shift;
+		used = 0;
+		for (const auto &e : old)
+			if (e.first != Empty) { slot[Slot(e.first)] = e; ++used; }
+	}
+};
 
 /// A triangulation as counterclockwise index triples, with the map from each directed
 /// edge to its triangle that flips and insertions need. Shared by the constrained Delaunay
@@ -265,29 +344,31 @@ struct FlipTriangulation
 	ORIENT orient;
 	LEN2 len2;
 	FIXED fixed;
-	std::unordered_map<std::uint64_t, size_t> corner;   // directed edge (a, b) -> position of a in tris
+	EdgeMap<size_t> corner;   // directed edge (a, b) -> position of a in tris
 
 	FlipTriangulation(std::vector<int> &t, ORIENT o, LEN2 l, FIXED f) : tris(t), orient(o), len2(l), fixed(f)
 	{
+		corner.Reserve(tris.size());
 		for (size_t i = 0; i < tris.size(); i += 3) Index(i);
 	}
-	static std::uint64_t Key(int a, int b) { return (std::uint64_t(std::uint32_t(a)) << 32) | std::uint32_t(b); }
+	static std::uint64_t Key(int a, int b) { return EdgeMap<size_t>::Key(a, b); }
 	void Index(size_t t) { for (int k = 0; k < 3; ++k) corner[Key(tris[t + k], tris[t + (k + 1) % 3])] = t + k; }
 	/// Forget the edges of the triangle at t -- those still mapped to it: rewriting two
 	/// triangles in turn, as a flip does, hands an edge from one to the other in between.
 	void Unindex(size_t t)
 	{
 		for (int k = 0; k < 3; ++k) {
-			const auto it = corner.find(Key(tris[t + k], tris[t + (k + 1) % 3]));
-			if (it != corner.end() && it->second - it->second % 3 == t) corner.erase(it);
+			const std::uint64_t key = Key(tris[t + k], tris[t + (k + 1) % 3]);
+			const size_t *pos = corner.Find(key);
+			if (pos && *pos - *pos % 3 == t) corner.Erase(key);
 		}
 	}
 	/// The position in tris of a, in the triangle that has the directed edge (a, b).
 	bool Find(int a, int b, size_t &pos) const
 	{
-		const auto it = corner.find(Key(a, b));
-		if (it == corner.end()) return false;
-		pos = it->second;
+		const size_t *p = corner.Find(Key(a, b));
+		if (!p) return false;
+		pos = *p;
 		return true;
 	}
 	int Next(size_t pos) const { return tris[pos - pos % 3 + (pos + 1) % 3]; }
@@ -475,19 +556,19 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 	if (!(minAngle > 0) || tris.empty()) return 0;
 	const double cosMax = std::cos(minAngle);
 	const double offDistance = 0.475 / std::tan(minAngle / 2);   // from the shortest edge, times its length
-	typedef std::uint64_t Key;
-	const auto ukey = [](int a, int b) { return (Key(std::uint32_t(std::min(a, b))) << 32) | std::uint32_t(std::max(a, b)); };
+	const auto ukey = [](int a, int b) { return EdgeMap<int>::UndirectedKey(a, b); };
 
 	// The boundary edges, each remembered as a piece of the input edge it came from.
 	std::vector<std::array<int, 2>> segments;            // the input boundary edges
-	std::unordered_map<Key, int> segmentOf;               // current boundary edge -> input edge
+	EdgeMap<int> segmentOf;                               // current boundary edge -> input edge
 	std::vector<int> pointSegment(points.size(), -1);     // the input edge a point was added on
 	{
-		std::unordered_map<Key, int> count;
+		EdgeMap<int> count;
+		count.Reserve(tris.size());
 		for (size_t i = 0; i < tris.size(); ++i) ++count[ukey(tris[i], tris[i - i % 3 + (i + 1) % 3])];
 		for (size_t i = 0; i < tris.size(); ++i) {
 			const int a = tris[i], b = tris[i - i % 3 + (i + 1) % 3];
-			if (count[ukey(a, b)] == 1) { segmentOf[ukey(a, b)] = int(segments.size()); segments.push_back({{a, b}}); }
+			if (*count.Find(ukey(a, b)) == 1) { segmentOf[ukey(a, b)] = int(segments.size()); segments.push_back({{a, b}}); }
 		}
 	}
 	int budget = opt.maxSteiner;
@@ -511,7 +592,7 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 		return Orient2D(points[size_t(a)], points[size_t(b)], points[size_t(c)]);
 	};
 	const auto len2 = [&](int a, int b) { return (points[size_t(a)] - points[size_t(b)]).SquaredNorm(); };
-	const auto isBoundary = [&](int a, int b) { return segmentOf.count(ukey(a, b)) > 0; };
+	const auto isBoundary = [&](int a, int b) { return segmentOf.Contains(ukey(a, b)); };
 	auto ft = MakeFlipTriangulation(tris, orient, len2, isBoundary);
 	// p inside the circle that has ab as diameter.
 	const auto encroaches = [&](int p, int a, int b) {
@@ -561,8 +642,8 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 		return around;
 	};
 	std::deque<std::pair<int, int>> encroached;   // boundary edges to split
-	std::unordered_set<Key> unsplittable;          // boundary edges too short to split in double
-	const auto splittable = [&](int a, int b) { return unsplittable.count(ukey(a, b)) == 0; };
+	EdgeMap<bool> unsplittable;                    // boundary edges too short to split in double
+	const auto splittable = [&](int a, int b) { return !unsplittable.Contains(ukey(a, b)); };
 	// After v went in: queue the triangles around it that are bad. With \a enc, also list the
 	// boundary edges of those triangles that are encroached on by the opposite vertex: the
 	// edges facing v, and, when v was added on the boundary, the two halves it split the edge
@@ -592,7 +673,7 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 	const auto splitBoundaryEdge = [&](int a, int b) {
 		size_t pos;
 		if (!ft.Find(a, b, pos)) return;
-		const int s = segmentOf[ukey(a, b)];
+		const int s = *segmentOf.Find(ukey(a, b));
 		const int c = ft.Apex(pos);
 		// Midway, or next to an input vertex at a power-of-two distance from it: edges that
 		// meet at a small angle are then split at the same radii and stop encroaching.
@@ -608,13 +689,13 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 		if (xp == points[size_t(a)] || xp == points[size_t(b)]
 		    || !(Orient2D(points[size_t(a)], xp, points[size_t(c)]) > 0)
 		    || !(Orient2D(xp, points[size_t(b)], points[size_t(c)]) > 0)) {
-			unsplittable.insert(ukey(a, b));
+			unsplittable[ukey(a, b)] = true;
 			return;
 		}
 		const int x = int(points.size());
 		points.push_back(xp);
 		pointSegment.push_back(s);
-		segmentOf.erase(ukey(a, b));
+		segmentOf.Erase(ukey(a, b));
 		segmentOf[ukey(a, x)] = s;
 		segmentOf[ukey(x, b)] = s;
 		const size_t t = pos - pos % 3;
@@ -773,14 +854,14 @@ namespace planar_polygon_detail {
 
 /**
  * A constrained Delaunay triangulation of points in the plane, built incrementally: the
- * builder behind TessellatePlanarContours2 and TessellatePlanarContours3.
+ * builder behind the planar tessellators, through ConstrainedDelaunayLoops.
  *
  * Triangles are counterclockwise vertex triples with, for each edge k (from vertex k to
  * vertex k+1), the triangle across it (-1 for none) and how many constraints lie on it.
  * Every decision is an exact predicate (Orient2D, InCircle2D) on the input coordinates, used
  * as given: no translation, which would round collinear or cocircular points apart (the
  * caller may scale by a power of two, which is exact). The coordinates must be of moderate
- * magnitude, as ConstrainedDelaunayContours makes them (the largest about 1): the predicates
+ * magnitude, as ConstrainedDelaunayLoops makes them (the largest about 1): the predicates
  * assume that their products neither overflow nor underflow. Three vertices far outside the input enclose it, so every point falls inside a
  * triangle; they are outside every constraint and cannot be seen across one, so they do not
  * change the triangulation of a region bounded by constraints, and the region is then
@@ -793,18 +874,21 @@ namespace planar_polygon_detail {
 struct ConstrainedDelaunay2
 {
 	std::vector<Point2d> p;                       // the points, then the three enclosing vertices
-	std::vector<std::array<int, 3>> tv, tn, tc;   // per triangle: vertices, neighbors, constraint counts
+	struct Triangle { std::array<int, 3> v, n, c; };   // vertices, neighbors, constraint counts
+	std::vector<Triangle> tri;
 	std::vector<int> vt;                          // per vertex: a triangle having it, -1 before its insertion
 	int last = 0;                                 // where the next point location starts
-	std::vector<std::pair<int, int>> flips;       // Insert's queue of edges to legalize, reused
+	std::vector<int> stack;                       // scratch: triangles Insert legalizes, EvenOddRegion visits
 	int superBase = 0;                            // index of the first enclosing vertex
+	bool touching = false;                        // has InsertSegment split a segment at a vertex on it?
 
 	static int Nx(int k) { return k == 2 ? 0 : k + 1; }
 	static int Pv(int k) { return k == 0 ? 2 : k - 1; }
 	long double Orient(int a, int b, int c) const { return Orient2D(p[size_t(a)], p[size_t(b)], p[size_t(c)]); }
 
-	/// \a points must be finite and distinct (merge repeated points first).
-	explicit ConstrainedDelaunay2(const std::vector<Point2d> &points) : p(points), vt(points.size() + 3, -1)
+	/// \a points must be finite and distinct (merge repeated points first). They are taken
+	/// over; room for three more spares a reallocation.
+	explicit ConstrainedDelaunay2(std::vector<Point2d> points) : p(std::move(points)), vt(p.size() + 3, -1)
 	{
 		Point2d lo = p.empty() ? Point2d(0, 0) : p[0], hi = lo;
 		for (const Point2d &q : p) {
@@ -819,22 +903,24 @@ struct ConstrainedDelaunay2
 		superBase = int(p.size());
 		p.reserve(p.size() + 3);
 		const size_t triangles = 2 * p.size() + 1;   // n points and 3 enclosing vertices
-		tv.reserve(triangles); tn.reserve(triangles); tc.reserve(triangles);
-		flips.reserve(64);
-		p.push_back(c + Point2d(-1e3 * m, -1e3 * m));
-		p.push_back(c + Point2d(1e3 * m, -1e3 * m));
-		p.push_back(c + Point2d(0, 1e3 * m));
-		tv.push_back({ { superBase, superBase + 1, superBase + 2 } });
-		tn.push_back({ { -1, -1, -1 } });
-		tc.push_back({ { 0, 0, 0 } });
+		tri.reserve(triangles);
+		stack.reserve(64);
+		// Deliberately not symmetric about c: mirror-image enclosing vertices are exactly
+		// cocircular with any two input points mirrored the same way (two corners of the
+		// bounding box at one height, say), which sent an incircle test per polygon face to
+		// the exact fallback.
+		p.push_back(c + Point2d(-1e3 * m, -0.9e3 * m));
+		p.push_back(c + Point2d(1.1e3 * m, -1e3 * m));
+		p.push_back(c + Point2d(0.05e3 * m, 1e3 * m));
+		tri.push_back({ { { superBase, superBase + 1, superBase + 2 } }, { { -1, -1, -1 } }, { { 0, 0, 0 } } });
 		for (int k = 0; k < 3; ++k) vt[size_t(superBase + k)] = 0;
 	}
 
 	/// Write triangle t (appending it when t is the next index) and register its vertices.
 	void Set(int t, const std::array<int, 3> &v, const std::array<int, 3> &n, const std::array<int, 3> &c)
 	{
-		if (t == int(tv.size())) { tv.push_back(v); tn.push_back(n); tc.push_back(c); }
-		else { tv[size_t(t)] = v; tn[size_t(t)] = n; tc[size_t(t)] = c; }
+		if (t == int(tri.size())) tri.push_back({ v, n, c });
+		else tri[size_t(t)] = { v, n, c };
 		for (int k = 0; k < 3; ++k) vt[size_t(v[k])] = t;
 	}
 	/// In the triangle x across an edge of t, point that edge (the one starting at vertex
@@ -843,9 +929,9 @@ struct ConstrainedDelaunay2
 	{
 		if (x < 0) return;
 		for (int k = 0; k < 3; ++k)
-			if (tv[size_t(x)][k] == from) { tn[size_t(x)][k] = t; return; }
+			if (tri[size_t(x)].v[k] == from) { tri[size_t(x)].n[k] = t; return; }
 	}
-	int IndexIn(int t, int v) const { return tv[size_t(t)][0] == v ? 0 : (tv[size_t(t)][1] == v ? 1 : 2); }
+	int IndexIn(int t, int v) const { return tri[size_t(t)].v[0] == v ? 0 : (tri[size_t(t)].v[1] == v ? 1 : 2); }
 	/// The triangle having the directed edge (a, b), and the edge's index there; false if
 	/// none. Turns counterclockwise around a, then clockwise if the fan is open (only the
 	/// enclosing vertices have open fans).
@@ -856,8 +942,8 @@ struct ConstrainedDelaunay2
 			t = start;
 			do {
 				k = IndexIn(t, a);
-				if (tv[size_t(t)][Nx(k)] == b) return true;
-				t = tn[size_t(t)][turn == 0 ? Pv(k) : k];   // across (prev, a), or across (a, next)
+				if (tri[size_t(t)].v[Nx(k)] == b) return true;
+				t = tri[size_t(t)].n[turn == 0 ? Pv(k) : k];   // across (prev, a), or across (a, next)
 			} while (t >= 0 && t != start);
 			if (t == start) return false;
 		}
@@ -867,10 +953,10 @@ struct ConstrainedDelaunay2
 	/// Flip edge k of t, (a, b), shared with u = (b, a, d): t becomes (c, a, d), u (d, b, c).
 	void Flip(int t, int k)
 	{
-		const std::array<int, 3> V = tv[size_t(t)], N = tn[size_t(t)], C = tc[size_t(t)];
+		const std::array<int, 3> V = tri[size_t(t)].v, N = tri[size_t(t)].n, C = tri[size_t(t)].c;
 		const int a = V[k], b = V[Nx(k)], c = V[Pv(k)], u = N[k];
 		const int j = IndexIn(u, b);
-		const std::array<int, 3> U = tv[size_t(u)], M = tn[size_t(u)], D = tc[size_t(u)];
+		const std::array<int, 3> U = tri[size_t(u)].v, M = tri[size_t(u)].n, D = tri[size_t(u)].c;
 		const int d = U[Pv(j)];
 		const int tbc = N[Nx(k)], tca = N[Pv(k)], uad = M[Nx(j)], udb = M[Pv(j)];
 		Set(t, { { c, a, d } }, { { tca, uad, u } }, { { C[Pv(k)], D[Nx(j)], 0 } });
@@ -887,13 +973,33 @@ struct ConstrainedDelaunay2
 			const auto [a, b] = queue.back();
 			queue.pop_back();
 			int t, k;
-			if (!FindEdge(a, b, t, k) || tc[size_t(t)][k] > 0) continue;
-			const int u = tn[size_t(t)][k];
+			if (!FindEdge(a, b, t, k) || tri[size_t(t)].c[k] > 0) continue;
+			const int u = tri[size_t(t)].n[k];
 			if (u < 0) continue;
-			const int c = tv[size_t(t)][Pv(k)], d = tv[size_t(u)][Pv(IndexIn(u, b))];
+			const int c = tri[size_t(t)].v[Pv(k)], d = tri[size_t(u)].v[Pv(IndexIn(u, b))];
 			if (!(InCircle2D(p[size_t(a)], p[size_t(b)], p[size_t(c)], p[size_t(d)]) > 0)) continue;
 			Flip(t, k);
 			queue.insert(queue.end(), { { a, d }, { d, b }, { b, c }, { c, a } });
+		}
+	}
+
+	/// Restore the Delaunay property after inserting q, given in \a stack the new triangles,
+	/// each having q (Lawson's flips with the exact incircle test, by triangle rather than by
+	/// edge: de Berg et al., 9.3). Only the edges facing q can be illegal, and flipping one
+	/// gives two triangles that have q again, so the stack never goes stale and no edge has to
+	/// be looked up. Points are inserted before any constraint, so no edge is constrained yet.
+	void LegalizeAround(int q)
+	{
+		while (!stack.empty()) {
+			const int t = stack.back();
+			stack.pop_back();
+			const int k = Nx(IndexIn(t, q)), u = tri[size_t(t)].n[k];   // the edge (a, b) facing q
+			if (u < 0) continue;
+			const int a = tri[size_t(t)].v[k], b = tri[size_t(t)].v[Nx(k)], d = tri[size_t(u)].v[Pv(IndexIn(u, b))];
+			if (!(InCircle2D(p[size_t(a)], p[size_t(b)], p[size_t(q)], p[size_t(d)]) > 0)) continue;
+			Flip(t, k);   // t becomes (q, a, d), u (d, b, q)
+			stack.push_back(t);
+			stack.push_back(u);
 		}
 	}
 
@@ -908,40 +1014,39 @@ struct ConstrainedDelaunay2
 			on = -1;
 			for (int i = 0; i < 3; ++i) {
 				const int k = (i + step) % 3;
-				const long double o = Orient(tv[size_t(t)][k], tv[size_t(t)][Nx(k)], q);
-				if (o < 0) { next = tn[size_t(t)][k]; break; }
+				const long double o = Orient(tri[size_t(t)].v[k], tri[size_t(t)].v[Nx(k)], q);
+				if (o < 0) { next = tri[size_t(t)].n[k]; break; }
 				if (o == 0) { ++zeros; on = k; }
 			}
 			if (next < 0) { if (zeros == 0) on = -1; break; }
 			t = next;
 		}
-		std::vector<std::pair<int, int>> &queue = flips;
-		const std::array<int, 3> V = tv[size_t(t)], N = tn[size_t(t)], C = tc[size_t(t)];
+		const std::array<int, 3> V = tri[size_t(t)].v, N = tri[size_t(t)].n, C = tri[size_t(t)].c;
 		if (on < 0) {   // inside: (a, b, c) becomes (a, b, q), (b, c, q), (c, a, q)
 			const int a = V[0], b = V[1], c = V[2];
-			const int t1 = int(tv.size()), t2 = t1 + 1;
+			const int t1 = int(tri.size()), t2 = t1 + 1;
 			Set(t, { { a, b, q } }, { { N[0], t1, t2 } }, { { C[0], 0, 0 } });
 			Set(t1, { { b, c, q } }, { { N[1], t2, t } }, { { C[1], 0, 0 } });
 			Set(t2, { { c, a, q } }, { { N[2], t, t1 } }, { { C[2], 0, 0 } });
 			Relink(N[1], c, t1);
 			Relink(N[2], a, t2);
-			queue = { { a, b }, { b, c }, { c, a } };
+			stack.assign({ t, t1, t2 });
 		} else {   // on edge (a, b) of t = (a, b, c) and u = (b, a, d): four triangles
 			const int a = V[on], b = V[Nx(on)], c = V[Pv(on)], u = N[on];
 			const int j = IndexIn(u, b);
-			const std::array<int, 3> U = tv[size_t(u)], M = tn[size_t(u)], D = tc[size_t(u)];
+			const std::array<int, 3> U = tri[size_t(u)].v, M = tri[size_t(u)].n, D = tri[size_t(u)].c;
 			const int d = U[Pv(j)];
-			const int t1 = int(tv.size()), u1 = t1 + 1, cab = C[on];
+			const int t1 = int(tri.size()), u1 = t1 + 1, cab = C[on];
 			Set(t, { { a, q, c } }, { { u1, t1, N[Pv(on)] } }, { { cab, 0, C[Pv(on)] } });
 			Set(t1, { { q, b, c } }, { { u, N[Nx(on)], t } }, { { cab, C[Nx(on)], 0 } });
 			Set(u, { { b, q, d } }, { { t1, u1, M[Pv(j)] } }, { { cab, 0, D[Pv(j)] } });
 			Set(u1, { { q, a, d } }, { { t, M[Nx(j)], u } }, { { cab, D[Nx(j)], 0 } });
 			Relink(N[Nx(on)], c, t1);
 			Relink(M[Nx(j)], d, u1);
-			queue = { { c, a }, { b, c }, { d, b }, { a, d } };
+			stack.assign({ t, t1, u, u1 });
 		}
 		last = t;
-		Legalize(queue);
+		LegalizeAround(q);
 	}
 
 	/// Insert every point, in a biased randomized insertion order (Amenta, Choi and Rote):
@@ -987,12 +1092,12 @@ struct ConstrainedDelaunay2
 		for (int i : order) Insert(i);
 	}
 
-	/// Count one more constraint on the existing edge (a, b), on both of its sides.
-	void Constrain(int a, int b)
+	/// Count one more constraint on edge k of triangle t, on both of its sides.
+	void Constrain(int t, int k)
 	{
-		int t, k;
-		if (FindEdge(a, b, t, k)) ++tc[size_t(t)][k];
-		if (FindEdge(b, a, t, k)) ++tc[size_t(t)][k];
+		++tri[size_t(t)].c[k];
+		const int u = tri[size_t(t)].n[k];
+		if (u >= 0) ++tri[size_t(u)].c[IndexIn(u, tri[size_t(t)].v[Nx(k)])];
 	}
 
 	/// Make the segment (a, b) an edge of the triangulation and count it as a constraint.
@@ -1003,12 +1108,12 @@ struct ConstrainedDelaunay2
 	{
 		int t0, k0;
 		if (a0 != b0 && FindEdge(a0, b0, t0, k0)) {   // the usual case: already an edge
-			Constrain(a0, b0);
+			Constrain(t0, k0);
 			return true;
 		}
 		std::vector<std::pair<int, int>> pending{ { a0, b0 } };
 		while (!pending.empty()) {
-			const auto [a, b] = pending.back();
+			const int a = pending.back().first, b = pending.back().second;   // not a structured binding: the lambda below captures them
 			pending.pop_back();
 			if (a == b) continue;
 			// Around a, the triangle whose opposite edge the segment crosses, or the edge or
@@ -1017,31 +1122,31 @@ struct ConstrainedDelaunay2
 			const int start = t;
 			bool present = false;
 			do {
-				const int i = IndexIn(t, a), v1 = tv[size_t(t)][Nx(i)], v2 = tv[size_t(t)][Pv(i)];
-				if (v1 == b) { present = true; break; }
+				const int i = IndexIn(t, a), v1 = tri[size_t(t)].v[Nx(i)], v2 = tri[size_t(t)].v[Pv(i)];
+				if (v1 == b) { present = true; e = i; break; }
 				const long double o1 = Orient(a, v1, b), o2 = Orient(a, v2, b);
 				const auto ahead = [&](int v) { return (p[size_t(v)] - p[size_t(a)]) * (p[size_t(b)] - p[size_t(a)]) > 0; };
 				if (o1 == 0 && ahead(v1)) { split = v1; break; }
 				if (o1 > 0 && o2 < 0) { e = Nx(i); break; }
-				t = tn[size_t(t)][Pv(i)];
+				t = tri[size_t(t)].n[Pv(i)];
 			} while (t >= 0 && t != start);
-			if (split >= 0) { pending.push_back({ split, b }); pending.push_back({ a, split }); continue; }
+			if (split >= 0) { touching = true; pending.push_back({ split, b }); pending.push_back({ a, split }); continue; }
 			if (!present) {
 				if (e < 0) return false;   // cannot happen in a valid triangulation
 				// Walk along the segment, listing the edges it crosses.
 				std::vector<std::pair<int, int>> crossed;
 				for (;;) {
-					if (tc[size_t(t)][e] > 0) return false;   // crosses a constraint
-					const int v1 = tv[size_t(t)][e], v2 = tv[size_t(t)][Nx(e)];   // v1 right of ab, v2 left
+					if (tri[size_t(t)].c[e] > 0) return false;   // crosses a constraint
+					const int v1 = tri[size_t(t)].v[e], v2 = tri[size_t(t)].v[Nx(e)];   // v1 right of ab, v2 left
 					crossed.push_back({ v1, v2 });
-					const int u = tn[size_t(t)][e], j = IndexIn(u, v2), w = tv[size_t(u)][Pv(j)];
+					const int u = tri[size_t(t)].n[e], j = IndexIn(u, v2), w = tri[size_t(u)].v[Pv(j)];
 					if (w == b) break;
 					const long double ow = Orient(a, b, w);
 					if (ow == 0) { split = w; break; }
 					t = u;
 					e = ow > 0 ? Nx(j) : Pv(j);   // (v1, w) when w is left of ab, else (w, v2)
 				}
-				if (split >= 0) { pending.push_back({ split, b }); pending.push_back({ a, split }); continue; }
+				if (split >= 0) { touching = true; pending.push_back({ split, b }); pending.push_back({ a, split }); continue; }
 				// Flip the crossed edges away (Sloan 1993): a crossed edge is flipped when its
 				// quad is strictly convex, and queued again while its replacement still crosses.
 				std::vector<std::pair<int, int>> created;
@@ -1051,8 +1156,8 @@ struct ConstrainedDelaunay2
 					queue.pop_front();
 					int s, k;
 					FindEdge(x, y, s, k);
-					const int u = tn[size_t(s)][k];
-					const int c = tv[size_t(s)][Pv(k)], d = tv[size_t(u)][Pv(IndexIn(u, y))];
+					const int u = tri[size_t(s)].n[k];
+					const int c = tri[size_t(s)].v[Pv(k)], d = tri[size_t(u)].v[Pv(IndexIn(u, y))];
 					if (!(Orient(c, x, d) > 0 && Orient(d, y, c) > 0)) { queue.push_back({ x, y }); continue; }
 					Flip(s, k);
 					const long double oc = Orient(a, b, c), od = Orient(a, b, d);
@@ -1064,70 +1169,67 @@ struct ConstrainedDelaunay2
 				std::vector<std::pair<int, int>> legal;
 				for (const auto &x : created)
 					if (!((x.first == a && x.second == b) || (x.first == b && x.second == a))) legal.push_back(x);
-				Constrain(a, b);   // first, so that the flips restoring the Delaunay property keep it
+				int s, k;
+				FindEdge(a, b, s, k);
+				Constrain(s, k);   // first, so that the flips restoring the Delaunay property keep it
 				Legalize(legal);
 				continue;
 			}
-			Constrain(a, b);
+			Constrain(t, e);   // present: edge e of t is (a, b)
 		}
 		return true;
 	}
 
-	/// The triangles inside an odd number of constraints (even-odd rule), as vertex triples;
-	/// those having an enclosing vertex are outside by construction.
-	std::vector<int> EvenOddRegion() const
+	/// Append to \a out the triangles inside an odd number of constraints (even-odd rule), as
+	/// vertex triples; those having an enclosing vertex are outside by construction.
+	void EvenOddRegion(std::vector<int> &out)
 	{
-		std::vector<signed char> parity(tv.size(), -1);
-		std::vector<int> stack, out;
-		stack.reserve(tv.size());
-		out.reserve(3 * tv.size());
-		stack.push_back(vt[size_t(superBase)]);
+		std::vector<signed char> parity(tri.size(), -1);
+		stack.assign(1, vt[size_t(superBase)]);
 		parity[size_t(stack[0])] = 0;
 		while (!stack.empty()) {
 			const int t = stack.back();
 			stack.pop_back();
 			if (parity[size_t(t)] == 1)
-				out.insert(out.end(), tv[size_t(t)].begin(), tv[size_t(t)].end());
+				out.insert(out.end(), tri[size_t(t)].v.begin(), tri[size_t(t)].v.end());
 			for (int k = 0; k < 3; ++k) {
-				const int u = tn[size_t(t)][k];
+				const int u = tri[size_t(t)].n[k];
 				if (u < 0 || parity[size_t(u)] >= 0) continue;
-				parity[size_t(u)] = static_cast<signed char>(parity[size_t(t)] ^ (tc[size_t(t)][k] & 1));
+				parity[size_t(u)] = static_cast<signed char>(parity[size_t(t)] ^ (tri[size_t(t)].c[k] & 1));
 				stack.push_back(u);
 			}
 		}
-		return out;
 	}
 };
 
 /**
- * The tessellation behind TessellatePlanarContours2 and TessellatePlanarContours3: the
- * constrained Delaunay triangulation of the contours' segments, restricted to the even-odd
- * region. Repeated points are merged (the output uses the first input index of each),
- * segments are split where a vertex touches them, and a segment given twice cancels out.
- * False when a contour has fewer than three points or a non-finite coordinate, when two
- * segments cross away from a vertex, or when the region is empty; \a output is then left
- * unchanged.
+ * The tessellation behind the planar tessellators: the constrained Delaunay triangulation
+ * of closed loops of segments, restricted to the even-odd region. \a input holds the loops'
+ * points one loop after another, loop i ending before index \a ends[i] (\a loops of them);
+ * it is taken over, and room for three more points spares a reallocation. Repeated points
+ * are merged (the output uses the first input index of each), segments are split where a
+ * vertex touches them, and a segment given twice cancels out. Triangles are appended to
+ * \a output, counterclockwise. False when a loop has fewer than three points or a point a
+ * non-finite coordinate, when two segments cross away from a vertex, or when the region is
+ * empty; \a output is then left unchanged.
+ *
+ * With \a simple the loops must not touch at all: a repeated point or a vertex on a segment
+ * is refused too. Together with the refusal of crossings this accepts exactly the loops
+ * that are simple and disjoint, which is how TessellatePlanarPolygon2 tells a simple
+ * polygon from one touching itself (a triangle count cannot: a polygon crossing itself
+ * through a vertex lying on two of its edges can still give n-2 triangles on all n
+ * vertices, with the wrong region).
+ *
+ * Allocations are kept few, since polygon faces come here one at a time by the million.
  */
-template <class CONTOUR_CONTAINER>
-bool ConstrainedDelaunayContours(const CONTOUR_CONTAINER &contours, std::vector<int> &output)
+inline bool ConstrainedDelaunayLoops(std::vector<Point2d> input, const int *ends, size_t loops, std::vector<int> &output,
+                                     bool simple = false)
 {
-	std::vector<Point2d> input;
-	std::vector<std::pair<int, int>> segments;
-	size_t total = 0;
-	for (const auto &contour : contours) total += contour.size();
-	input.reserve(total);
-	segments.reserve(total);
-	for (const auto &contour : contours) {
-		if (contour.size() < 3) return false;
-		const int first = int(input.size()), n = int(contour.size());
-		for (const auto &q : contour) {
-			const Point2d x(static_cast<double>(q[0]), static_cast<double>(q[1]));
-			if (!std::isfinite(x.X()) || !std::isfinite(x.Y())) return false;
-			input.push_back(x);
-		}
-		for (int i = 0; i < n; ++i) segments.push_back({ first + i, first + (i + 1) % n });
-	}
 	if (input.empty()) return false;
+	for (size_t i = 0; i < loops; ++i)
+		if (ends[i] - (i == 0 ? 0 : ends[i - 1]) < 3) return false;
+	for (const Point2d &x : input)
+		if (!std::isfinite(x.X()) || !std::isfinite(x.Y())) return false;
 	// Scale by a power of two so that the largest coordinate is about 1: exact, so every
 	// predicate keeps its answer, and it keeps the products in the predicates (up to the
 	// fourth power of a coordinate) from overflowing or underflowing.
@@ -1139,32 +1241,64 @@ bool ConstrainedDelaunayContours(const CONTOUR_CONTAINER &contours, std::vector<
 		for (Point2d &x : input) x = Point2d(std::ldexp(x.X(), -exponent), std::ldexp(x.Y(), -exponent));
 	}
 	// Merge repeated points: each input index maps to a distinct vertex, which remembers the
-	// first input index it came from.
-	std::vector<int> byPosition(input.size()), vertexOf(input.size()), inputOf;
+	// first input index it came from. Without repeated points (the usual case) both maps are
+	// the identity and are not built.
+	std::vector<int> byPosition(input.size()), vertexOf, inputOf;
 	for (size_t i = 0; i < input.size(); ++i) byPosition[i] = int(i);
 	std::sort(byPosition.begin(), byPosition.end(), [&](int x, int y) {
 		return input[size_t(x)].X() < input[size_t(y)].X()
 		    || (input[size_t(x)].X() == input[size_t(y)].X() && (input[size_t(x)].Y() < input[size_t(y)].Y()
 		        || (input[size_t(x)].Y() == input[size_t(y)].Y() && x < y)));
 	});
-	std::vector<Point2d> vertices;
-	for (size_t r = 0; r < byPosition.size(); ++r) {
-		const int i = byPosition[r];
-		if (r == 0 || !(input[size_t(i)] == input[size_t(byPosition[r - 1])])) {
-			vertices.push_back(input[size_t(i)]);
-			inputOf.push_back(i);
+	bool repeated = false;
+	for (size_t r = 1; r < byPosition.size() && !repeated; ++r)
+		repeated = input[size_t(byPosition[r])] == input[size_t(byPosition[r - 1])];
+	if (repeated && simple) return false;
+	if (repeated) {
+		std::vector<Point2d> vertices;
+		vertices.reserve(input.size() + 3);
+		vertexOf.resize(input.size());
+		for (size_t r = 0; r < byPosition.size(); ++r) {
+			const int i = byPosition[r];
+			if (r == 0 || !(input[size_t(i)] == input[size_t(byPosition[r - 1])])) {
+				vertices.push_back(input[size_t(i)]);
+				inputOf.push_back(i);
+			}
+			vertexOf[size_t(i)] = int(vertices.size()) - 1;
 		}
-		vertexOf[size_t(i)] = int(vertices.size()) - 1;
+		input.swap(vertices);
 	}
-	ConstrainedDelaunay2 cdt(vertices);
+	const auto vertex = [&](int i) { return repeated ? vertexOf[size_t(i)] : i; };
+	ConstrainedDelaunay2 cdt(std::move(input));
 	cdt.InsertAll();
-	for (const auto &s : segments)
-		if (!cdt.InsertSegment(vertexOf[size_t(s.first)], vertexOf[size_t(s.second)])) return false;
-	std::vector<int> triangles = cdt.EvenOddRegion();
-	if (triangles.empty()) return false;
-	for (int &v : triangles) v = inputOf[size_t(v)];
-	output.insert(output.end(), triangles.begin(), triangles.end());
+	for (size_t l = 0; l < loops; ++l) {
+		const int first = l == 0 ? 0 : ends[l - 1], n = ends[l] - first;
+		for (int i = 0; i < n; ++i)
+			if (!cdt.InsertSegment(vertex(first + i), vertex(first + (i + 1) % n))) return false;
+	}
+	if (simple && cdt.touching) return false;
+	const size_t before = output.size();
+	cdt.EvenOddRegion(output);
+	if (output.size() == before) return false;
+	if (repeated)
+		for (size_t i = before; i < output.size(); ++i) output[i] = inputOf[size_t(output[i])];
 	return true;
+}
+
+/// ConstrainedDelaunayLoops on contours: a container of point containers, each a loop.
+template <class CONTOUR_CONTAINER>
+bool ConstrainedDelaunayContours(const CONTOUR_CONTAINER &contours, std::vector<int> &output)
+{
+	std::vector<Point2d> input;
+	std::vector<int> ends;
+	size_t total = 0;
+	for (const auto &contour : contours) total += contour.size();
+	input.reserve(total + 3);
+	for (const auto &contour : contours) {
+		for (const auto &q : contour) input.push_back(Point2d(static_cast<double>(q[0]), static_cast<double>(q[1])));
+		ends.push_back(int(input.size()));
+	}
+	return ConstrainedDelaunayLoops(std::move(input), ends.data(), ends.size(), output);
 }
 
 } // namespace planar_polygon_detail
@@ -1223,28 +1357,24 @@ bool TessellatePlanarPolygon2(const POINT_CONTAINER &points, std::vector<int> &o
 			return true;
 		}
 	}
-	std::vector<std::vector<Point2d>> contour(1);
+	std::vector<Point2d> p;
+	p.reserve(count + 3);
 	for (const auto &q : points)
-		contour[0].push_back(Point2d(static_cast<double>(q[0]), static_cast<double>(q[1])));
-	std::vector<int> triangles;
-	if (!ConstrainedDelaunayContours(contour, triangles) || triangles.size() != 3 * (count - 2))
-		return false;
-	// n-2 triangles on all n vertices only for a simple polygon: a repeated point leaves an
-	// index unused, a vertex on an edge splits it into one more triangle.
-	std::vector<unsigned char> used(count, 0);
-	for (int i : triangles) used[size_t(i)] = 1;
-	if (std::find(used.begin(), used.end(), 0) != used.end())
-		return false;
+		p.push_back(Point2d(static_cast<double>(q[0]), static_cast<double>(q[1])));
 	// The winding is the turn at the lowest vertex, which a simple polygon makes strictly.
-	const std::vector<Point2d> &p = contour[0];
 	size_t low = 0;
 	for (size_t i = 1; i < count; ++i)
 		if (p[i].Y() < p[low].Y() || (p[i].Y() == p[low].Y() && p[i].X() < p[low].X()))
 			low = i;
-	if (Orient2D(p[(low + count - 1) % count], p[low], p[(low + 1) % count]) < 0)
-		for (size_t i = 0; i < triangles.size(); i += 3)
-			std::swap(triangles[i + 1], triangles[i + 2]);
-	output.insert(output.end(), triangles.begin(), triangles.end());
+	const bool clockwise = Orient2D(p[(low + count - 1) % count], p[low], p[(low + 1) % count]) < 0;
+	// Refused unless simple; then the result is n-2 triangles on all n vertices.
+	const int end = int(count);
+	const size_t before = output.size();
+	if (!ConstrainedDelaunayLoops(std::move(p), &end, 1, output, true))
+		return false;
+	if (clockwise)
+		for (size_t i = before; i < output.size(); i += 3)
+			std::swap(output[i + 1], output[i + 2]);
 	return true;
 }
 
