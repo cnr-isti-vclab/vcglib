@@ -63,6 +63,7 @@ set(VCG_HEADERS
 		vcg/complex/algorithms/parametrization/local_flattening.h
 		vcg/complex/algorithms/parametrization/poisson_solver.h
 		vcg/complex/algorithms/parametrization/uv_utils.h
+		vcg/complex/algorithms/parametrization/uv_pattern.h
 		vcg/complex/algorithms/parametrization/distortion.h
 		vcg/complex/algorithms/parametrization/tangent_field_operators.h
 		vcg/complex/algorithms/parametrization/voronoi_atlas.h

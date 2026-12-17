@@ -198,6 +198,25 @@ static bool PackMultiAsObjectOrientedRect(const std::vector< std::vector<Point2x
   return ret;
 }
 
+/// Packs polygons at their own size onto as few pages as possible, each rotated so that its
+/// bounding rectangle has the least area (see getPolyOOBB). Same contract as
+/// RectPacker::PackOnPages, whose `pageSize`, `cellSize` and `spacing` are in the polygons' units:
+/// `trVec[i]` places polygon i on page `pageVec[i]`, and the number of pages is returned, 0 when a
+/// polygon does not fit on a page.
+static int PackOnPagesAsObjectOrientedRect(const std::vector< std::vector<Point2x> > &polyVec,
+                  const Point2x pageSize, const SCALAR_TYPE cellSize, const SCALAR_TYPE spacing,
+                  std::vector<Similarity2x> &trVec, std::vector<int> &pageVec)
+{
+  std::vector<Box2x> bbVec;
+  std::vector<float> rotVec(polyVec.size());
+  for(size_t i=0;i<polyVec.size();++i)
+    bbVec.push_back(getPolyOOBB(polyVec[i],rotVec[i]));
+  const int pages = RectPacker<SCALAR_TYPE>::PackOnPages(bbVec,pageSize,cellSize,spacing,trVec,pageVec);
+  for(size_t i=0;i<trVec.size();++i)
+    trVec[i].rotRad=rotVec[i];
+  return pages;
+}
+
 static bool WritePolyVec(const std::vector< std::vector<Point2x> > &polyVec, const char *filename)
 {
   FILE *fp=fopen(filename,"w");

@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <assert.h>
 #include <algorithm>
+#include <cmath>
 #include <vector>
 #include <ctime>
 #include <limits>
@@ -261,6 +262,57 @@ static  bool PackOccupancyMulti(const std::vector<Box2x > & rectVec,  /// the se
     for(int i=0;i<containerNum;++i)
       coveredContainer[i] = Point2x::Construct(global_sizeVec[i]);
     return true;
+  }
+
+  /// Packs rectangles at their own size, without scaling them, onto as few pages as possible.
+  ///
+  /// The other Pack functions choose the scale that fills a container; this one is for layouts
+  /// whose size is fixed, such as the pieces of a paper pattern in millimetres on sheets of paper.
+  /// Positions are found on a grid of square cells of side `cellSize`, in the rectangles' units:
+  /// each rectangle takes a whole number of cells, so a smaller cell wastes less paper and costs
+  /// more time (the grid of every page is scanned, see PackIntMulti). `spacing` is the empty
+  /// distance kept between rectangles, and half of it is kept from the page's edges; it is
+  /// rounded up to whole cells.
+  ///
+  /// On success, `trVec[i]` moves rectangle i to its place on page `pageVec[i]` (scale 1, page
+  /// coordinates from 0 to `pageSize`), and the number of pages is returned. Returns 0, and
+  /// leaves the outputs empty, when a rectangle does not fit on a page even alone. Throws
+  /// std::invalid_argument on a non-positive page size or cell size or a negative spacing.
+  static int PackOnPages(const std::vector<Box2x> &rectVec,
+                         const Point2x pageSize,
+                         const SCALAR_TYPE cellSize,
+                         const SCALAR_TYPE spacing,
+                         std::vector<Similarity2x> &trVec,
+                         std::vector<int> &pageVec)
+  {
+    if (!(pageSize[0] > 0 && pageSize[1] > 0 && cellSize > 0))
+      throw std::invalid_argument("RectPacker::PackOnPages: the page and cell sizes must be positive");
+    if (!(spacing >= 0))
+      throw std::invalid_argument("RectPacker::PackOnPages: the spacing must not be negative");
+    trVec.clear();
+    pageVec.clear();
+    const int n = int(rectVec.size());
+    if (n == 0) return 0;
+    const int gutter = int(std::ceil(spacing / cellSize));
+    const Point2i page(int(std::floor(pageSize[0] / cellSize)), int(std::floor(pageSize[1] / cellSize)));
+    std::vector<Point2i> sizes(n);
+    double cellSum = 0;
+    for (int i = 0; i < n; ++i)
+    {
+      sizes[i] = Point2i(int(std::ceil(rectVec[i].DimX() / cellSize)) + gutter,
+                         int(std::ceil(rectVec[i].DimY() / cellSize)) + gutter);
+      if (sizes[i][0] > page[0] || sizes[i][1] > page[1]) return 0;
+      cellSum += double(sizes[i][0]) * double(sizes[i][1]);
+    }
+    // No fewer pages than the area needs; PackIntMulti fails with more pages than rectangles.
+    std::vector<Point2i> posiz, pageUsed;
+    int pages = std::max(1, int(std::ceil(cellSum / (double(page[0]) * double(page[1])))));
+    while (!PackIntMulti(sizes, pages, page, posiz, pageVec, pageUsed))
+      if (++pages > n) { pageVec.clear(); return 0; }
+    trVec.resize(n);
+    for (int i = 0; i < n; ++i)
+      trVec[i].tra = (Point2x::Construct(posiz[i]) + Point2x(gutter, gutter) * SCALAR_TYPE(0.5)) * cellSize - rectVec[i].min;
+    return pages;
   }
 
 /* This is the low level function that packs a set of int rects onto a grid.
