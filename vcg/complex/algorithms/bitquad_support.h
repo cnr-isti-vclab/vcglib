@@ -992,6 +992,31 @@ static void UpdateValencyInFlags(MeshType& m){
   }
 }
 
+/** Counts the polygonal valence of every vertex: the real (non faux) edges incident to it,
+  so that the triangles of a quad do not count their diagonal. Unlike UpdateValency and
+  UpdateValencyInQuality it leaves the vertex flags and quality alone, so a measure can
+  call it without side effects. Results are indexed by vertex; onBorder marks the
+  vertices on a border edge, whose regular valence is 3 rather than 4. Requires FF.
+*/
+static void ComputePolygonValence(const MeshType &m, std::vector<int> &valence, std::vector<char> &onBorder){
+  valence.assign(m.vert.size(),0);
+  onBorder.assign(m.vert.size(),0);
+  // An interior edge is seen from both its faces, a border edge from one: count halves.
+  std::vector<int> halfCount(m.vert.size(),0);
+  for (auto fi = m.face.begin(); fi!=m.face.end(); ++fi) if (!fi->IsD()) {
+    for (int k=0; k<3; k++) {
+      if (fi->IsF(k)) continue;
+      const bool border = fi->cFFp(k)==&*fi;
+      for (int j=0; j<2; j++) {
+        const size_t vi = tri::Index(m, fi->cV((k+j)%3));
+        halfCount[vi] += border ? 2 : 1;
+        if (border) onBorder[vi]=1;
+      }
+    }
+  }
+  for (size_t i=0; i<halfCount.size(); i++) valence[i]=halfCount[i]/2;
+}
+
 static void UpdateValencyInQuality(MeshType& m){
   tri::UpdateQuality<MeshType>::VertexConstant(m,0);
 

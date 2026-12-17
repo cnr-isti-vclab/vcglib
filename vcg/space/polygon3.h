@@ -47,7 +47,7 @@ namespace vcg {
 
 //return per vertex Normals of a polygonal face stored as a vector of coords
 template <class CoordType>
-void GetNormals(std::vector<CoordType> &Pos,
+void GetNormals(const std::vector<CoordType> &Pos,
                 std::vector<CoordType> &Norms)
 {
     Norms.clear();
@@ -59,7 +59,7 @@ void GetNormals(std::vector<CoordType> &Pos,
 
 //return the normal of a polygonal face stored as a vector of coords
 template <class CoordType>
-CoordType Normal(std::vector<CoordType> &Pos)
+CoordType Normal(const std::vector<CoordType> &Pos)
 {
     std::vector<CoordType> Norms;
     GetNormals(Pos,Norms);
@@ -94,6 +94,100 @@ typename CoordType::ScalarType Area(const std::vector<CoordType> &Pos)
         Area+=(vcg::DoubleArea(T)/2);
     }
     return Area;
+}
+
+// Shape measures of a polygon given as its vertex positions in order. They are meant for
+// quad meshes (MeshLab's quad quality, the scaled Jacobian reported by quad remeshing papers,
+// the Verdict quad metrics) but are defined for any n-gon, so that the triangles left in a
+// quad-dominant mesh get a value on the same scale. All are scale independent.
+
+//return the angle deviation of each corner from the ideal angle of a regular n-gon
+//(90 degrees for a quad, 60 for a triangle), in radians: AvgDev is the mean, MaxDev the largest
+template <class CoordType>
+void AngleDeviation(const std::vector<CoordType> &Pos,
+                    typename CoordType::ScalarType &AvgDev,
+                    typename CoordType::ScalarType &MaxDev)
+{
+    typedef typename CoordType::ScalarType ScalarType;
+    const int n=int(Pos.size());
+    AvgDev=MaxDev=0;
+    if (n<3) return;
+    const ScalarType IdealAngle=ScalarType(M_PI)-ScalarType(2*M_PI)/ScalarType(n);
+    for (int i=0;i<n;i++)
+    {
+        const ScalarType dev=std::fabs(vcg::Angle(Pos[(i+n-1)%n]-Pos[i],Pos[(i+1)%n]-Pos[i])-IdealAngle);
+        MaxDev=std::max(MaxDev,dev);
+        AvgDev+=dev;
+    }
+    AvgDev/=ScalarType(n);
+}
+
+//return the scaled Jacobian of a polygon: the smallest, over its corners, of the sine of
+//the corner angle signed by the polygon normal, divided by the sine of the ideal angle.
+//For quads this is the Verdict scaled Jacobian, for triangles the Verdict triangle one.
+//Range [-1,1]: 1 for a regular polygon (a square, an equilateral triangle; any rectangle
+//too), 0 for a degenerate corner, negative for a reflex or folded-over corner.
+template <class CoordType>
+typename CoordType::ScalarType ScaledJacobian(const std::vector<CoordType> &Pos)
+{
+    typedef typename CoordType::ScalarType ScalarType;
+    const int n=int(Pos.size());
+    if (n<3) return 0;
+    // The normal from the diagonals of a quad (from Newell's sum in general) is not tilted
+    // towards any one corner, unlike the corner normals.
+    CoordType N(0,0,0);
+    for (int i=0;i<n;i++)
+        N+=Pos[i]^Pos[(i+1)%n];
+    if (N.Norm()==0) return 0;
+    N.Normalize();
+    const ScalarType idealSin=std::sin(ScalarType(M_PI)-ScalarType(2*M_PI)/ScalarType(n));
+    ScalarType minJ=1;
+    for (int i=0;i<n;i++)
+    {
+        const CoordType e0=Pos[(i+1)%n]-Pos[i];
+        const CoordType e1=Pos[(i+n-1)%n]-Pos[i];
+        const ScalarType len=e0.Norm()*e1.Norm();
+        const ScalarType J = len==0 ? 0 : ((e0^e1)*N)/len;
+        minJ=std::min(minJ,J/idealSin);
+    }
+    return std::min(minJ,ScalarType(1));
+}
+
+//return the ratio between the shortest and the longest edge of a polygon: 1 when all
+//edges have the same length, towards 0 as the polygon gets elongated or an edge collapses
+//(the inverse of the usual edge ratio, so that it stays finite)
+template <class CoordType>
+typename CoordType::ScalarType EdgeLengthRatio(const std::vector<CoordType> &Pos)
+{
+    typedef typename CoordType::ScalarType ScalarType;
+    const int n=int(Pos.size());
+    if (n<2) return 0;
+    ScalarType minE=std::numeric_limits<ScalarType>::max(), maxE=0;
+    for (int i=0;i<n;i++)
+    {
+        const ScalarType e=vcg::Distance(Pos[i],Pos[(i+1)%n]);
+        minE=std::min(minE,e);
+        maxE=std::max(maxE,e);
+    }
+    return maxE==0 ? 0 : minE/maxE;
+}
+
+//return the largest angle, in radians, between two corner normals of a polygon (the normal
+//of the triangle each corner forms with its two neighbours). 0 for a planar convex polygon
+//and for any triangle; for a quad the corner normals are those of its two triangulations,
+//so this is the fold across the worse diagonal, the quantity Verdict's warpage measures.
+//A reflex corner flips its normal and scores close to 180 degrees.
+template <class CoordType>
+typename CoordType::ScalarType MaxCornerNormalAngle(const std::vector<CoordType> &Pos)
+{
+    typedef typename CoordType::ScalarType ScalarType;
+    std::vector<CoordType> Norms;
+    GetNormals(Pos,Norms);
+    ScalarType maxA=0;
+    for (size_t i=0;i<Norms.size();i++)
+        for (size_t j=i+1;j<Norms.size();j++)
+            maxA=std::max(maxA,vcg::Angle(Norms[i],Norms[j]));
+    return maxA;
 }
 
 //return per vertex Normals of a polygonal face
@@ -208,33 +302,14 @@ void PolyAngleDeviation(const PolygonType &F,
     typedef typename PolygonType::CoordType CoordType;
     typedef typename PolygonType::ScalarType ScalarType;
     assert(F.VN()>2);
-    ScalarType IdealAngle=M_PI-(2*M_PI/(ScalarType)F.VN());
-    assert(IdealAngle>0);
-
-    //then compute the angle deviation
-    MaxDev=0;
-    AvgDev=0;
-
+    std::vector<CoordType> Pos;
     for (int i=0;i<F.VN();i++)
-    {
-        CoordType dir0=F.cP0(i)-F.cP1(i);
-        CoordType dir1=F.cP2(i)-F.cP1(i);
+        Pos.push_back(F.cP(i));
+    AngleDeviation(Pos,AvgDev,MaxDev);
 
-        ScalarType VAngle=vcg::Angle(dir0,dir1);
-        assert(VAngle>=0);
-        ScalarType VAngleDiff=fabs(VAngle-IdealAngle);
-
-        if (VAngleDiff>MaxDev)MaxDev=VAngleDiff;
-
-        AvgDev+=VAngleDiff;
-    }
-    AvgDev/=(ScalarType)F.VN();
-
-    AvgDev/=(M_PI/2.0);
-    MaxDev/=(M_PI/2.0);
-
-    if (AvgDev>1)AvgDev=1;
-    if (MaxDev>1)MaxDev=1;
+    // normalized so that a right angle of deviation is 1, and clamped there
+    AvgDev=std::min(AvgDev/ScalarType(M_PI/2.0),ScalarType(1));
+    MaxDev=std::min(MaxDev/ScalarType(M_PI/2.0),ScalarType(1));
 }
 
 //return the fitting plane of a polygonal face
