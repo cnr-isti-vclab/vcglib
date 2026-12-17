@@ -128,7 +128,8 @@ static  bool PackAsEqualSquares(const std::vector< std::vector<Point2x> > &polyV
 static bool PackAsAxisAlignedRect(const std::vector< std::vector<Point2x> > &polyVec,
                   const Point2i containerSizeX,
                   std::vector<Similarity2x> &trVec,
-                  Point2x &coveredContainer)
+                  Point2x &coveredContainer,
+                  int gutter=0)   /// empty container cells (pixels) kept between polygons
 {
   trVec.clear();
   trVec.resize(polyVec.size());
@@ -138,15 +139,18 @@ static bool PackAsAxisAlignedRect(const std::vector< std::vector<Point2x> > &pol
     assert(polyVec[i].size()>0);
     bbVec.push_back(getPolyBB(polyVec[i]));
   }
-  return RectPacker<SCALAR_TYPE>::Pack(bbVec,containerSizeX,trVec,coveredContainer);
+  return RectPacker<SCALAR_TYPE>::Pack(bbVec,containerSizeX,trVec,coveredContainer,
+                                       RectPacker<SCALAR_TYPE>::Method::Skyline,gutter);
 }
 
 static bool PackAsObjectOrientedRect(const std::vector< std::vector<Point2x> > &polyVec,
                   const Point2i containerSizeX,
                   std::vector<Similarity2x> &trVec,
                   Point2x &coveredContainer,
-                  SCALAR_TYPE border=0)
+                  int gutter=0)   /// empty container cells (pixels) kept between polygons
 {
+  // The gutter used to be added to each box before scaling, in the polygons' own units, so
+  // its size in the container depended on how large the polygons happened to be.
   trVec.clear();
   trVec.resize(polyVec.size());
   std::vector<Box2x> bbVec;
@@ -155,12 +159,11 @@ static bool PackAsObjectOrientedRect(const std::vector< std::vector<Point2x> > &
   {
     float rot;
     bbVec.push_back(getPolyOOBB(polyVec[i],rot));
-    if (border>0)
-        bbVec.back().Offset(border);
     rotVec.push_back(rot);
   }
 
-  bool ret= RectPacker<SCALAR_TYPE>::Pack(bbVec,containerSizeX,trVec,coveredContainer);
+  bool ret= RectPacker<SCALAR_TYPE>::Pack(bbVec,containerSizeX,trVec,coveredContainer,
+                                          RectPacker<SCALAR_TYPE>::Method::Skyline,gutter);
 
   for(size_t i=0;i<polyVec.size();++i)
   {

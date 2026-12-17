@@ -29,6 +29,7 @@
 #include <vector>
 #include <ctime>
 #include <limits>
+#include <stdexcept>
 #include <vcg/space/box2.h>
 #include <vcg/space/point2.h>
 #include <vcg/math/similarity2.h>
@@ -74,7 +75,8 @@ public:
                     const Point2i containerSizeX,         /// the size of the container where they has to be fitted (usually in pixel size)
                     std::vector<Similarity2x> &trVec,     /// the result, a set of similarity transformation that have to be applied to the rect to get their position
                     Point2x &coveredContainer,            /// the sub portion of the container covered by the solution.
-                    Method method = Method::Skyline)      /// the placement algorithm, see Method.
+                    Method method = Method::Skyline,      /// the placement algorithm, see Method.
+                    int gutter = 0)                       /// empty container cells kept between rectangles, see PackOccupancy.
 {
   float bestOccupancy=0,currOccupancy=0.1f;
   std::vector<Similarity2x> currTrVec;
@@ -86,7 +88,7 @@ public:
   {
     stat().pack_attempt_num++;
     int t0=clock();
-    ret=PackOccupancy(rectVec,containerSizeX,currOccupancy,currTrVec,currCovered,method);
+    ret=PackOccupancy(rectVec,containerSizeX,currOccupancy,currTrVec,currCovered,method,gutter);
     stat().pack_attempt_time = float(clock()-t0)/float(CLOCKS_PER_SEC);
     if(ret)
     {
@@ -108,8 +110,15 @@ static  bool PackOccupancy(const std::vector<Box2x > & rectVec,  /// the set of 
                   const SCALAR_TYPE occupancyRatio,     /// the expected percentage of the container that has to be covered
                   std::vector<Similarity2x> &trVec,     /// the result, a set of similarity transformation that have to be applied to the rect to get their position
                   Point2x &coveredContainer,            /// the sub portion of the container covered by the solution.
-                  Method method = Method::Skyline)      /// the placement algorithm, see Method.
+                  Method method = Method::Skyline,      /// the placement algorithm, see Method.
+                  int gutter = 0)                       /// empty container cells (pixels) kept between rectangles
   {
+    // The gutter is counted in container cells, after scaling: a margin given in the
+    // rectangles' own units would shrink to nothing, or swallow the container, depending on
+    // how large the input happens to be. Each rectangle is grown by the whole gutter and
+    // placed half a gutter in, so neighbours are a full gutter apart and the container's
+    // edges half of one.
+    if(gutter<0) throw std::invalid_argument("RectPacker: the gutter must not be negative");
     Point2x maxSize(0,0);
     const vcg::Point2i containerSize=Point2i::Construct(containerSizeX);
     SCALAR_TYPE areaSum=0;
@@ -135,8 +144,8 @@ static  bool PackOccupancy(const std::vector<Box2x > & rectVec,  /// the set of 
     std::vector<vcg::Point2i> sizes(rectVec.size());
     for (size_t i=0;i<rectVec.size();++i)
     {
-      sizes[i][0]=ceil(rectVec[i].DimX()*scaleFactor);
-      sizes[i][1]=ceil(rectVec[i].DimY()*scaleFactor);
+      sizes[i][0]=int(ceil(rectVec[i].DimX()*scaleFactor))+gutter;
+      sizes[i][1]=int(ceil(rectVec[i].DimY()*scaleFactor))+gutter;
     }
 
     std::vector<vcg::Point2i> posiz;
@@ -149,7 +158,7 @@ static  bool PackOccupancy(const std::vector<Box2x > & rectVec,  /// the set of 
     trVec.resize(rectVec.size());
     for (size_t i=0;i<rectVec.size();++i)
     {
-      trVec[i].tra = Point2x::Construct(posiz[i]) - rectVec[i].min*scaleFactor;
+      trVec[i].tra = Point2x::Construct(posiz[i]) + Point2x(gutter,gutter)*SCALAR_TYPE(0.5) - rectVec[i].min*scaleFactor;
       trVec[i].sca = scaleFactor;
 
 //      qDebug("rectVec[ %5i ] (%6.2f %6.2f) - (%6.2f %6.2f) : SizeI (%6i %6i) Posiz (%6i %6i)",i,
