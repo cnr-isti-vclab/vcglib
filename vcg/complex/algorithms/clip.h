@@ -471,6 +471,19 @@ int CapPlanarBoundary(
   const auto tessellate = [&](const std::vector<size_t> &group) {
     std::vector< std::vector<Point2<ScalarType> > > part;
     for (size_t i : group) part.push_back(contours[i]);
+    // Distinct mesh vertices at one point of the plane are two shells meeting there, touching
+    // or passing through each other. The tessellator would merge them into one vertex, leaving
+    // the other shell's outline unstitched, and fill by even-odd rather than shell by shell, so
+    // such a group is refused and each outline is capped on its own below. Loops sharing one
+    // mesh vertex (a non-manifold point) are fine: the merged vertex is that vertex.
+    std::vector< std::pair<Point2<ScalarType>, VertexPointer> > at;
+    for (size_t i : group)
+      for (size_t k = 0; k < loops[i].size(); ++k) at.push_back(std::make_pair(contours[i][k], loops[i][k]));
+    std::sort(at.begin(), at.end(), [](const std::pair<Point2<ScalarType>, VertexPointer> &x,
+                                       const std::pair<Point2<ScalarType>, VertexPointer> &y) {
+      return x.first[0] < y.first[0] || (x.first[0] == y.first[0] && x.first[1] < y.first[1]); });
+    for (size_t k = 1; k < at.size(); ++k)
+      if (at[k].first == at[k - 1].first && at[k].second != at[k - 1].second) return false;
     std::vector<int> tri;
     if (!TessellatePlanarContours2(part, tri) || tri.size() < 3) return false;
     std::vector<Point2d> points;
@@ -498,8 +511,8 @@ int CapPlanarBoundary(
   if (!loops.empty() && !tessellate(all)) {
     // One bad loop -- typically a knot, where a surface that folds over itself makes the
     // true section cross itself -- would otherwise lose the whole cap, and so would two
-    // shells of one mesh that pass through each other, whose outlines cross. So each outer
-    // outline is tried alone with the holes inside it. Outer and hole are told apart by how
+    // shells of one mesh that pass through each other, whose outlines cross or meet. So each
+    // outer outline is tried alone with the holes inside it. Outer and hole are told apart by how
     // the mesh winds them, not by nesting: two crossing outlines each lie partly inside the
     // other, so nesting cannot say which is which, but on a consistently oriented mesh an
     // outer outline always winds against a hole's. The largest outline is outer, and says

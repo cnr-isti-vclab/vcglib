@@ -31,6 +31,7 @@
 #include <deque>
 #include <limits>
 #include <queue>
+#include <random>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -210,13 +211,6 @@ inline long double SignedDoubleArea(const std::vector<IndexedPoint2> &contour)
 	return area;
 }
 
-inline bool SamePoint(const Point2d &a, const Point2d &b, long double epsilon)
-{
-	const long double dx = static_cast<long double>(a.X()) - b.X();
-	const long double dy = static_cast<long double>(a.Y()) - b.Y();
-	return dx * dx + dy * dy <= epsilon * epsilon;
-}
-
 inline bool PointOnSegment(
 	const Point2d &point,
 	const Point2d &a,
@@ -234,30 +228,6 @@ inline bool PointOnSegment(
 		&& point.X() <= std::max(a.X(), b.X()) + coordinateEpsilon
 		&& point.Y() >= std::min(a.Y(), b.Y()) - coordinateEpsilon
 		&& point.Y() <= std::max(a.Y(), b.Y()) + coordinateEpsilon;
-}
-
-inline int OrientationSign(long double value, long double epsilon)
-{
-	return value > epsilon ? 1 : (value < -epsilon ? -1 : 0);
-}
-
-inline bool SegmentsIntersect(
-	const Point2d &a,
-	const Point2d &b,
-	const Point2d &c,
-	const Point2d &d,
-	long double epsilon)
-{
-	const int abc = OrientationSign(Orient2D(a, b, c), epsilon);
-	const int abd = OrientationSign(Orient2D(a, b, d), epsilon);
-	const int cda = OrientationSign(Orient2D(c, d, a), epsilon);
-	const int cdb = OrientationSign(Orient2D(c, d, b), epsilon);
-	if (abc * abd < 0 && cda * cdb < 0)
-		return true;
-	return (abc == 0 && PointOnSegment(c, a, b, epsilon))
-		|| (abd == 0 && PointOnSegment(d, a, b, epsilon))
-		|| (cda == 0 && PointOnSegment(a, c, d, epsilon))
-		|| (cdb == 0 && PointOnSegment(b, c, d, epsilon));
 }
 
 inline bool PointInContour(
@@ -280,191 +250,6 @@ inline bool PointInContour(
 		}
 	}
 	return inside;
-}
-
-inline bool IsSimpleContour(
-	const std::vector<IndexedPoint2> &contour,
-	long double epsilon,
-	long double pointEpsilon)
-{
-	const size_t count = contour.size();
-	for (size_t i = 0; i < count; ++i) {
-		if (SamePoint(contour[i].point, contour[(i + 1) % count].point, pointEpsilon))
-			return false;
-		for (size_t j = i + 1; j < count; ++j) {
-			if (SamePoint(contour[i].point, contour[j].point, pointEpsilon))
-				return false;
-		}
-	}
-	for (size_t i = 0; i < count; ++i) {
-		const size_t iNext = (i + 1) % count;
-		for (size_t j = i + 1; j < count; ++j) {
-			const size_t jNext = (j + 1) % count;
-			if (i == j || iNext == j || jNext == i)
-				continue;
-			if (SegmentsIntersect(
-					contour[i].point, contour[iNext].point,
-					contour[j].point, contour[jNext].point, epsilon))
-				return false;
-		}
-	}
-	return true;
-}
-
-inline bool ContoursIntersect(
-	const std::vector<IndexedPoint2> &first,
-	const std::vector<IndexedPoint2> &second,
-	long double epsilon)
-{
-	for (size_t i = 0; i < first.size(); ++i)
-		for (size_t j = 0; j < second.size(); ++j)
-			if (SegmentsIntersect(
-					first[i].point, first[(i + 1) % first.size()].point,
-					second[j].point, second[(j + 1) % second.size()].point,
-					epsilon))
-				return true;
-	return false;
-}
-
-inline bool BridgeIsVisible(
-	const std::vector<IndexedPoint2> &merged,
-	size_t outerIndex,
-	const std::vector<IndexedPoint2> &hole,
-	size_t holeIndex,
-	const std::vector<std::vector<IndexedPoint2>> &allHoles,
-	long double epsilon)
-{
-	const Point2d &a = merged[outerIndex].point;
-	const Point2d &b = hole[holeIndex].point;
-	for (size_t i = 0; i < merged.size(); ++i) {
-		const size_t next = (i + 1) % merged.size();
-		if (merged[i].index == merged[outerIndex].index
-			|| merged[next].index == merged[outerIndex].index)
-			continue;
-		if (SegmentsIntersect(a, b, merged[i].point, merged[next].point, epsilon))
-			return false;
-	}
-	for (const auto &candidateHole : allHoles) {
-		for (size_t i = 0; i < candidateHole.size(); ++i) {
-			const size_t next = (i + 1) % candidateHole.size();
-			const bool isHoleEndpointEdge = &candidateHole == &hole
-				&& (i == holeIndex || next == holeIndex);
-			const bool isMergedEndpointEdge =
-				candidateHole[i].index == merged[outerIndex].index
-				|| candidateHole[next].index == merged[outerIndex].index;
-			if (!isHoleEndpointEdge && !isMergedEndpointEdge && SegmentsIntersect(
-					a, b, candidateHole[i].point, candidateHole[next].point, epsilon))
-				return false;
-		}
-	}
-	const Point2d midpoint((a.X() + b.X()) * 0.5, (a.Y() + b.Y()) * 0.5);
-	if (!PointInContour(midpoint, merged, epsilon))
-		return false;
-	for (const auto &candidateHole : allHoles)
-		if (PointInContour(midpoint, candidateHole, epsilon))
-			return false;
-	return true;
-}
-
-inline bool MergeHole(
-	std::vector<IndexedPoint2> &merged,
-	const std::vector<IndexedPoint2> &hole,
-	const std::vector<std::vector<IndexedPoint2>> &allHoles,
-	long double epsilon)
-{
-	size_t bestOuter = 0;
-	size_t bestHole = 0;
-	long double bestLength2 = std::numeric_limits<long double>::max();
-	bool found = false;
-	for (size_t i = 0; i < merged.size(); ++i) {
-		for (size_t j = 0; j < hole.size(); ++j) {
-			if (!BridgeIsVisible(merged, i, hole, j, allHoles, epsilon))
-				continue;
-			const long double dx = static_cast<long double>(merged[i].point.X()) - hole[j].point.X();
-			const long double dy = static_cast<long double>(merged[i].point.Y()) - hole[j].point.Y();
-			const long double length2 = dx * dx + dy * dy;
-			if (length2 < bestLength2) {
-				bestLength2 = length2;
-				bestOuter = i;
-				bestHole = j;
-				found = true;
-			}
-		}
-	}
-	if (!found)
-		return false;
-
-	std::vector<IndexedPoint2> result;
-	result.reserve(merged.size() + hole.size() + 2);
-	result.insert(result.end(), merged.begin(), merged.begin() + bestOuter + 1);
-	for (size_t i = 0; i < hole.size(); ++i)
-		result.push_back(hole[(bestHole + i) % hole.size()]);
-	result.push_back(hole[bestHole]);
-	result.push_back(merged[bestOuter]);
-	result.insert(result.end(), merged.begin() + bestOuter + 1, merged.end());
-	merged.swap(result);
-	return true;
-}
-
-inline bool TessellateWeaklySimpleContour(
-	const std::vector<IndexedPoint2> &contour,
-	std::vector<int> &triangles,
-	long double epsilon)
-{
-	const size_t count = contour.size();
-	std::vector<int> previous(count), next(count);
-	std::vector<unsigned char> active(count, 1);
-	for (size_t i = 0; i < count; ++i) {
-		previous[i] = int((i + count - 1) % count);
-		next[i] = int((i + 1) % count);
-	}
-
-	int current = 0;
-	int activeCount = int(count);
-	while (activeCount > 2) {
-		bool foundEar = false;
-		for (int attempts = 0; attempts < activeCount; ++attempts) {
-			const int before = previous[current];
-			const int after = next[current];
-			if (Orient2D(contour[before].point, contour[current].point, contour[after].point) > epsilon) {
-				bool containsVertex = false;
-				for (size_t candidate = 0; candidate < count; ++candidate) {
-					if (!active[candidate] || int(candidate) == before
-						|| int(candidate) == current || int(candidate) == after)
-						continue;
-					if (contour[candidate].index == contour[before].index
-						|| contour[candidate].index == contour[current].index
-						|| contour[candidate].index == contour[after].index)
-						continue;
-					if (PointInTriangle(
-							contour[candidate].point,
-							contour[before].point,
-							contour[current].point,
-							contour[after].point,
-							1, epsilon)) {
-						containsVertex = true;
-						break;
-					}
-				}
-				if (!containsVertex) {
-					triangles.push_back(contour[before].index);
-					triangles.push_back(contour[current].index);
-					triangles.push_back(contour[after].index);
-					next[before] = after;
-					previous[after] = before;
-					active[current] = 0;
-					current = after;
-					--activeCount;
-					foundEar = true;
-					break;
-				}
-			}
-			current = next[current];
-		}
-		if (!foundEar)
-			return false;
-	}
-	return true;
 }
 
 } // namespace planar_polygon_detail
@@ -1119,174 +904,372 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 namespace planar_polygon_detail {
 
 /**
- * The tessellation behind TessellatePlanarContours2 and TessellatePlanarContours3, with the
- * same contract: holes bridged into their outer contour, then ear clipping, the approach
- * popularized by FIST and Mapbox earcut.hpp. With \a flip the result is flipped to the
- * constrained Delaunay triangulation in the plane of the contours; without, it is left for
- * the caller to flip in a metric of its own.
+ * A constrained Delaunay triangulation of points in the plane, built incrementally: the
+ * builder behind TessellatePlanarContours2 and TessellatePlanarContours3.
  *
- * Quadratic in the points and cubic in the holes: to be replaced by a direct constrained
- * Delaunay construction (MeshLab's docs/design/proposals/planar_cdt.md).
+ * Triangles are counterclockwise vertex triples with, for each edge k (from vertex k to
+ * vertex k+1), the triangle across it (-1 for none) and how many constraints lie on it.
+ * Every decision is an exact predicate (Orient2D, InCircle2D) on the input coordinates, used
+ * as given: no translation, which would round collinear or cocircular points apart (the
+ * caller may scale by a power of two, which is exact). Three vertices far outside the input enclose it, so every point falls inside a
+ * triangle; they are outside every constraint and cannot be seen across one, so they do not
+ * change the triangulation of a region bounded by constraints, and the region is then
+ * extracted by parity.
+ *
+ * Usage: construct with the points, Insert() each point once (InsertAll() does them all, in
+ * a spatially coherent random order), then InsertSegment() each constraint, then
+ * EvenOddRegion().
+ */
+struct ConstrainedDelaunay2
+{
+	std::vector<Point2d> p;                       // the points, then the three enclosing vertices
+	std::vector<std::array<int, 3>> tv, tn, tc;   // per triangle: vertices, neighbors, constraint counts
+	std::vector<int> vt;                          // per vertex: a triangle having it, -1 before its insertion
+	int last = 0;                                 // where the next point location starts
+	int superBase = 0;                            // index of the first enclosing vertex
+
+	static int Nx(int k) { return k == 2 ? 0 : k + 1; }
+	static int Pv(int k) { return k == 0 ? 2 : k - 1; }
+	long double Orient(int a, int b, int c) const { return Orient2D(p[size_t(a)], p[size_t(b)], p[size_t(c)]); }
+
+	/// \a points must be finite and distinct (merge repeated points first).
+	explicit ConstrainedDelaunay2(const std::vector<Point2d> &points) : p(points), vt(points.size() + 3, -1)
+	{
+		Point2d lo = p.empty() ? Point2d(0, 0) : p[0], hi = lo;
+		for (const Point2d &q : p) {
+			lo = Point2d(std::min(lo.X(), q.X()), std::min(lo.Y(), q.Y()));
+			hi = Point2d(std::max(hi.X(), q.X()), std::max(hi.Y(), q.Y()));
+		}
+		const Point2d c = (lo + hi) * 0.5;
+		const double m = std::max({ hi.X() - lo.X(), hi.Y() - lo.Y(), std::abs(c.X()) * 1e-12, 1e-300 });
+		superBase = int(p.size());
+		p.push_back(c + Point2d(-1e3 * m, -1e3 * m));
+		p.push_back(c + Point2d(1e3 * m, -1e3 * m));
+		p.push_back(c + Point2d(0, 1e3 * m));
+		tv.push_back({ { superBase, superBase + 1, superBase + 2 } });
+		tn.push_back({ { -1, -1, -1 } });
+		tc.push_back({ { 0, 0, 0 } });
+		for (int k = 0; k < 3; ++k) vt[size_t(superBase + k)] = 0;
+	}
+
+	/// Write triangle t (appending it when t is the next index) and register its vertices.
+	void Set(int t, const std::array<int, 3> &v, const std::array<int, 3> &n, const std::array<int, 3> &c)
+	{
+		if (t == int(tv.size())) { tv.push_back(v); tn.push_back(n); tc.push_back(c); }
+		else { tv[size_t(t)] = v; tn[size_t(t)] = n; tc[size_t(t)] = c; }
+		for (int k = 0; k < 3; ++k) vt[size_t(v[k])] = t;
+	}
+	/// In the triangle x across an edge of t, point that edge (the one starting at vertex
+	/// \a from in x) to \a t.
+	void Relink(int x, int from, int t)
+	{
+		if (x < 0) return;
+		for (int k = 0; k < 3; ++k)
+			if (tv[size_t(x)][k] == from) { tn[size_t(x)][k] = t; return; }
+	}
+	int IndexIn(int t, int v) const { return tv[size_t(t)][0] == v ? 0 : (tv[size_t(t)][1] == v ? 1 : 2); }
+	/// The triangle having the directed edge (a, b), and the edge's index there; false if
+	/// none. Turns counterclockwise around a, then clockwise if the fan is open (only the
+	/// enclosing vertices have open fans).
+	bool FindEdge(int a, int b, int &t, int &k) const
+	{
+		const int start = vt[size_t(a)];
+		for (int turn = 0; turn < 2; ++turn) {
+			t = start;
+			do {
+				k = IndexIn(t, a);
+				if (tv[size_t(t)][Nx(k)] == b) return true;
+				t = tn[size_t(t)][turn == 0 ? Pv(k) : k];   // across (prev, a), or across (a, next)
+			} while (t >= 0 && t != start);
+			if (t == start) return false;
+		}
+		return false;
+	}
+
+	/// Flip edge k of t, (a, b), shared with u = (b, a, d): t becomes (c, a, d), u (d, b, c).
+	void Flip(int t, int k)
+	{
+		const std::array<int, 3> V = tv[size_t(t)], N = tn[size_t(t)], C = tc[size_t(t)];
+		const int a = V[k], b = V[Nx(k)], c = V[Pv(k)], u = N[k];
+		const int j = IndexIn(u, b);
+		const std::array<int, 3> U = tv[size_t(u)], M = tn[size_t(u)], D = tc[size_t(u)];
+		const int d = U[Pv(j)];
+		const int tbc = N[Nx(k)], tca = N[Pv(k)], uad = M[Nx(j)], udb = M[Pv(j)];
+		Set(t, { { c, a, d } }, { { tca, uad, u } }, { { C[Pv(k)], D[Nx(j)], 0 } });
+		Set(u, { { d, b, c } }, { { udb, tbc, t } }, { { D[Pv(j)], C[Nx(k)], 0 } });
+		Relink(tbc, c, u);
+		Relink(uad, d, t);
+	}
+
+	/// Restore the Delaunay property around the queued edges (Lawson's flips with the exact
+	/// incircle test); constrained edges stay.
+	void Legalize(std::vector<std::pair<int, int>> &queue)
+	{
+		while (!queue.empty()) {
+			const auto [a, b] = queue.back();
+			queue.pop_back();
+			int t, k;
+			if (!FindEdge(a, b, t, k) || tc[size_t(t)][k] > 0) continue;
+			const int u = tn[size_t(t)][k];
+			if (u < 0) continue;
+			const int c = tv[size_t(t)][Pv(k)], d = tv[size_t(u)][Pv(IndexIn(u, b))];
+			if (!(InCircle2D(p[size_t(a)], p[size_t(b)], p[size_t(c)], p[size_t(d)]) > 0)) continue;
+			Flip(t, k);
+			queue.insert(queue.end(), { { a, d }, { d, b }, { b, c }, { c, a } });
+		}
+	}
+
+	/// Insert point q (an index into the points), Delaunay-legalizing around it.
+	void Insert(int q)
+	{
+		// Locate by a visibility walk: step across an edge q lies beyond. In a Delaunay
+		// triangulation it ends; the rotating first edge avoids revisiting in ties.
+		int t = last, on = -1;
+		for (int step = 0;; ++step) {
+			int next = -1, zeros = 0;
+			on = -1;
+			for (int i = 0; i < 3; ++i) {
+				const int k = (i + step) % 3;
+				const long double o = Orient(tv[size_t(t)][k], tv[size_t(t)][Nx(k)], q);
+				if (o < 0) { next = tn[size_t(t)][k]; break; }
+				if (o == 0) { ++zeros; on = k; }
+			}
+			if (next < 0) { if (zeros == 0) on = -1; break; }
+			t = next;
+		}
+		std::vector<std::pair<int, int>> queue;
+		const std::array<int, 3> V = tv[size_t(t)], N = tn[size_t(t)], C = tc[size_t(t)];
+		if (on < 0) {   // inside: (a, b, c) becomes (a, b, q), (b, c, q), (c, a, q)
+			const int a = V[0], b = V[1], c = V[2];
+			const int t1 = int(tv.size()), t2 = t1 + 1;
+			Set(t, { { a, b, q } }, { { N[0], t1, t2 } }, { { C[0], 0, 0 } });
+			Set(t1, { { b, c, q } }, { { N[1], t2, t } }, { { C[1], 0, 0 } });
+			Set(t2, { { c, a, q } }, { { N[2], t, t1 } }, { { C[2], 0, 0 } });
+			Relink(N[1], c, t1);
+			Relink(N[2], a, t2);
+			queue = { { a, b }, { b, c }, { c, a } };
+		} else {   // on edge (a, b) of t = (a, b, c) and u = (b, a, d): four triangles
+			const int a = V[on], b = V[Nx(on)], c = V[Pv(on)], u = N[on];
+			const int j = IndexIn(u, b);
+			const std::array<int, 3> U = tv[size_t(u)], M = tn[size_t(u)], D = tc[size_t(u)];
+			const int d = U[Pv(j)];
+			const int t1 = int(tv.size()), u1 = t1 + 1, cab = C[on];
+			Set(t, { { a, q, c } }, { { u1, t1, N[Pv(on)] } }, { { cab, 0, C[Pv(on)] } });
+			Set(t1, { { q, b, c } }, { { u, N[Nx(on)], t } }, { { cab, C[Nx(on)], 0 } });
+			Set(u, { { b, q, d } }, { { t1, u1, M[Pv(j)] } }, { { cab, 0, D[Pv(j)] } });
+			Set(u1, { { q, a, d } }, { { t, M[Nx(j)], u } }, { { cab, D[Nx(j)], 0 } });
+			Relink(N[Nx(on)], c, t1);
+			Relink(M[Nx(j)], d, u1);
+			queue = { { c, a }, { b, c }, { d, b }, { a, d } };
+		}
+		last = t;
+		Legalize(queue);
+	}
+
+	/// Insert every point, in a biased randomized insertion order (Amenta, Choi and Rote):
+	/// rounds of doubling size, each sorted along a Morton curve, so that point location walks
+	/// are short and the expected cost stays O(n log n). Deterministic.
+	void InsertAll()
+	{
+		const int n = superBase;
+		if (n == 0) return;
+		std::vector<int> order(static_cast<size_t>(n));
+		for (int i = 0; i < n; ++i) order[size_t(i)] = i;
+		std::mt19937 rng(0x5eed);
+		std::shuffle(order.begin(), order.end(), rng);
+		Point2d lo = p[0], hi = lo;
+		for (int i = 1; i < n; ++i) {
+			lo = Point2d(std::min(lo.X(), p[size_t(i)].X()), std::min(lo.Y(), p[size_t(i)].Y()));
+			hi = Point2d(std::max(hi.X(), p[size_t(i)].X()), std::max(hi.Y(), p[size_t(i)].Y()));
+		}
+		const double sx = hi.X() > lo.X() ? 4294967295.0 / (hi.X() - lo.X()) : 0;
+		const double sy = hi.Y() > lo.Y() ? 4294967295.0 / (hi.Y() - lo.Y()) : 0;
+		std::vector<std::uint64_t> key(static_cast<size_t>(n));
+		const auto morton = [&](int i) {
+			const auto spread = [](std::uint64_t x) {
+				x &= 0xffffffffULL;
+				x = (x | (x << 16)) & 0x0000ffff0000ffffULL;
+				x = (x | (x << 8)) & 0x00ff00ff00ff00ffULL;
+				x = (x | (x << 4)) & 0x0f0f0f0f0f0f0f0fULL;
+				x = (x | (x << 2)) & 0x3333333333333333ULL;
+				return (x | (x << 1)) & 0x5555555555555555ULL;
+			};
+			return spread(std::uint64_t((p[size_t(i)].X() - lo.X()) * sx))
+			     | (spread(std::uint64_t((p[size_t(i)].Y() - lo.Y()) * sy)) << 1);
+		};
+		for (int i = 0; i < n; ++i) key[size_t(i)] = morton(i);
+		for (int end = n; end > 0; end /= 2) {   // rounds: the last half, then a quarter, ...
+			const int begin = end / 2 > 32 ? end / 2 : 0;
+			std::sort(order.begin() + begin, order.begin() + end, [&](int x, int y) { return key[size_t(x)] < key[size_t(y)]; });
+			if (begin == 0) break;
+		}
+		for (int i : order) Insert(i);
+	}
+
+	/// Count one more constraint on the existing edge (a, b), on both of its sides.
+	void Constrain(int a, int b)
+	{
+		int t, k;
+		if (FindEdge(a, b, t, k)) ++tc[size_t(t)][k];
+		if (FindEdge(b, a, t, k)) ++tc[size_t(t)][k];
+	}
+
+	/// Make the segment (a, b) an edge of the triangulation and count it as a constraint.
+	/// A vertex lying exactly on it splits it into two pieces, each inserted in turn; an edge
+	/// counted twice cancels out under EvenOddRegion. False when it crosses a constraint
+	/// already inserted away from a vertex, leaving the triangulation valid but incomplete.
+	bool InsertSegment(int a0, int b0)
+	{
+		std::vector<std::pair<int, int>> pending{ { a0, b0 } };
+		while (!pending.empty()) {
+			const auto [a, b] = pending.back();
+			pending.pop_back();
+			if (a == b) continue;
+			// Around a, the triangle whose opposite edge the segment crosses, or the edge or
+			// vertex already on it.
+			int t = vt[size_t(a)], e = -1, split = -1;
+			const int start = t;
+			bool present = false;
+			do {
+				const int i = IndexIn(t, a), v1 = tv[size_t(t)][Nx(i)], v2 = tv[size_t(t)][Pv(i)];
+				if (v1 == b) { present = true; break; }
+				const long double o1 = Orient(a, v1, b), o2 = Orient(a, v2, b);
+				const auto ahead = [&](int v) { return (p[size_t(v)] - p[size_t(a)]) * (p[size_t(b)] - p[size_t(a)]) > 0; };
+				if (o1 == 0 && ahead(v1)) { split = v1; break; }
+				if (o1 > 0 && o2 < 0) { e = Nx(i); break; }
+				t = tn[size_t(t)][Pv(i)];
+			} while (t >= 0 && t != start);
+			if (split >= 0) { pending.push_back({ split, b }); pending.push_back({ a, split }); continue; }
+			if (!present) {
+				if (e < 0) return false;   // cannot happen in a valid triangulation
+				// Walk along the segment, listing the edges it crosses.
+				std::vector<std::pair<int, int>> crossed;
+				for (;;) {
+					if (tc[size_t(t)][e] > 0) return false;   // crosses a constraint
+					const int v1 = tv[size_t(t)][e], v2 = tv[size_t(t)][Nx(e)];   // v1 right of ab, v2 left
+					crossed.push_back({ v1, v2 });
+					const int u = tn[size_t(t)][e], j = IndexIn(u, v2), w = tv[size_t(u)][Pv(j)];
+					if (w == b) break;
+					const long double ow = Orient(a, b, w);
+					if (ow == 0) { split = w; break; }
+					t = u;
+					e = ow > 0 ? Nx(j) : Pv(j);   // (v1, w) when w is left of ab, else (w, v2)
+				}
+				if (split >= 0) { pending.push_back({ split, b }); pending.push_back({ a, split }); continue; }
+				// Flip the crossed edges away (Sloan 1993): a crossed edge is flipped when its
+				// quad is strictly convex, and queued again while its replacement still crosses.
+				std::vector<std::pair<int, int>> created;
+				std::deque<std::pair<int, int>> queue(crossed.begin(), crossed.end());
+				while (!queue.empty()) {
+					const auto [x, y] = queue.front();
+					queue.pop_front();
+					int s, k;
+					FindEdge(x, y, s, k);
+					const int u = tn[size_t(s)][k];
+					const int c = tv[size_t(s)][Pv(k)], d = tv[size_t(u)][Pv(IndexIn(u, y))];
+					if (!(Orient(c, x, d) > 0 && Orient(d, y, c) > 0)) { queue.push_back({ x, y }); continue; }
+					Flip(s, k);
+					const long double oc = Orient(a, b, c), od = Orient(a, b, d);
+					if (c != a && c != b && d != a && d != b && ((oc > 0 && od < 0) || (oc < 0 && od > 0)))
+						queue.push_back({ c, d });
+					else
+						created.push_back({ c, d });
+				}
+				std::vector<std::pair<int, int>> legal;
+				for (const auto &x : created)
+					if (!((x.first == a && x.second == b) || (x.first == b && x.second == a))) legal.push_back(x);
+				Constrain(a, b);   // first, so that the flips restoring the Delaunay property keep it
+				Legalize(legal);
+				continue;
+			}
+			Constrain(a, b);
+		}
+		return true;
+	}
+
+	/// The triangles inside an odd number of constraints (even-odd rule), as vertex triples;
+	/// those having an enclosing vertex are outside by construction.
+	std::vector<int> EvenOddRegion() const
+	{
+		std::vector<signed char> parity(tv.size(), -1);
+		std::vector<int> stack{ vt[size_t(superBase)] }, out;
+		parity[size_t(stack[0])] = 0;
+		while (!stack.empty()) {
+			const int t = stack.back();
+			stack.pop_back();
+			if (parity[size_t(t)] == 1)
+				out.insert(out.end(), tv[size_t(t)].begin(), tv[size_t(t)].end());
+			for (int k = 0; k < 3; ++k) {
+				const int u = tn[size_t(t)][k];
+				if (u < 0 || parity[size_t(u)] >= 0) continue;
+				parity[size_t(u)] = static_cast<signed char>(parity[size_t(t)] ^ (tc[size_t(t)][k] & 1));
+				stack.push_back(u);
+			}
+		}
+		return out;
+	}
+};
+
+/**
+ * The tessellation behind TessellatePlanarContours2 and TessellatePlanarContours3: the
+ * constrained Delaunay triangulation of the contours' segments, restricted to the even-odd
+ * region. Repeated points are merged (the output uses the first input index of each),
+ * segments are split where a vertex touches them, and a segment given twice cancels out.
+ * False when a contour has fewer than three points or a non-finite coordinate, when two
+ * segments cross away from a vertex, or when the region is empty; \a output is then left
+ * unchanged.
  */
 template <class CONTOUR_CONTAINER>
-bool EarClipContours(
-	const CONTOUR_CONTAINER &inputContours,
-	std::vector<int> &output,
-	bool flip)
+bool ConstrainedDelaunayContours(const CONTOUR_CONTAINER &contours, std::vector<int> &output)
 {
-	using namespace planar_polygon_detail;
-	if (inputContours.empty())
-		return false;
-
-	double originX = 0;
-	double originY = 0;
-	bool haveOrigin = false;
-	double scale = 0;
-	for (const auto &contour : inputContours) {
-		if (contour.size() < 3)
-			return false;
-		for (const auto &point : contour) {
-			const double x = double(point[0]);
-			const double y = double(point[1]);
-			if (!std::isfinite(x) || !std::isfinite(y))
-				return false;
-			if (!haveOrigin) {
-				originX = x;
-				originY = y;
-				haveOrigin = true;
-			}
-			scale = std::max(scale, std::max(std::abs(x - originX), std::abs(y - originY)));
+	std::vector<Point2d> input;
+	std::vector<std::pair<int, int>> segments;
+	for (const auto &contour : contours) {
+		if (contour.size() < 3) return false;
+		const int first = int(input.size()), n = int(contour.size());
+		for (const auto &q : contour) {
+			const Point2d x(static_cast<double>(q[0]), static_cast<double>(q[1]));
+			if (!std::isfinite(x.X()) || !std::isfinite(x.Y())) return false;
+			input.push_back(x);
 		}
+		for (int i = 0; i < n; ++i) segments.push_back({ first + i, first + (i + 1) % n });
 	}
-	if (!(scale > 0))
-		return false;
-
-	const long double scale2 = static_cast<long double>(scale) * scale;
-	const long double epsilon = scale2 * 64 * std::numeric_limits<double>::epsilon();
-	const long double pointEpsilon = static_cast<long double>(scale) * 32
-		* std::numeric_limits<double>::epsilon();
-
-	std::vector<std::vector<IndexedPoint2>> contours;
-	std::vector<Point2d> flatPoints;
-	contours.reserve(inputContours.size());
-	int flatIndex = 0;
-	for (const auto &inputContour : inputContours) {
-		std::vector<IndexedPoint2> contour;
-		contour.reserve(inputContour.size());
-		for (const auto &point : inputContour) {
-			const Point2d translated(double(point[0]) - originX, double(point[1]) - originY);
-			contour.push_back({translated, flatIndex++});
-			flatPoints.push_back(translated);
+	if (input.empty()) return false;
+	// Scale by a power of two so that the largest coordinate is about 1: exact, so every
+	// predicate keeps its answer, and it keeps the products in the predicates (up to the
+	// fourth power of a coordinate) from overflowing or underflowing.
+	double largest = 0;
+	for (const Point2d &x : input) largest = std::max({ largest, std::abs(x.X()), std::abs(x.Y()) });
+	if (largest > 0) {
+		int exponent;
+		std::frexp(largest, &exponent);
+		for (Point2d &x : input) x = Point2d(std::ldexp(x.X(), -exponent), std::ldexp(x.Y(), -exponent));
+	}
+	// Merge repeated points: each input index maps to a distinct vertex, which remembers the
+	// first input index it came from.
+	std::vector<int> byPosition(input.size()), vertexOf(input.size()), inputOf;
+	for (size_t i = 0; i < input.size(); ++i) byPosition[i] = int(i);
+	std::sort(byPosition.begin(), byPosition.end(), [&](int x, int y) {
+		return input[size_t(x)].X() < input[size_t(y)].X()
+		    || (input[size_t(x)].X() == input[size_t(y)].X() && (input[size_t(x)].Y() < input[size_t(y)].Y()
+		        || (input[size_t(x)].Y() == input[size_t(y)].Y() && x < y)));
+	});
+	std::vector<Point2d> vertices;
+	for (size_t r = 0; r < byPosition.size(); ++r) {
+		const int i = byPosition[r];
+		if (r == 0 || !(input[size_t(i)] == input[size_t(byPosition[r - 1])])) {
+			vertices.push_back(input[size_t(i)]);
+			inputOf.push_back(i);
 		}
-		if (!IsSimpleContour(contour, epsilon, pointEpsilon))
-			return false;
-		contours.push_back(std::move(contour));
+		vertexOf[size_t(i)] = int(vertices.size()) - 1;
 	}
-
-	const size_t contourCount = contours.size();
-	std::vector<long double> areas(contourCount);
-	for (size_t i = 0; i < contourCount; ++i) {
-		areas[i] = SignedDoubleArea(contours[i]);
-		if (std::abs(areas[i]) <= epsilon * contours[i].size())
-			return false;
-		for (size_t j = 0; j < i; ++j)
-			if (ContoursIntersect(contours[i], contours[j], epsilon))
-				return false;
-	}
-
-	std::vector<int> parent(contourCount, -1);
-	for (size_t i = 0; i < contourCount; ++i) {
-		long double parentArea = std::numeric_limits<long double>::max();
-		for (size_t j = 0; j < contourCount; ++j) {
-			if (i == j || std::abs(areas[j]) <= std::abs(areas[i]))
-				continue;
-			if (PointInContour(contours[i][0].point, contours[j], epsilon)
-				&& std::abs(areas[j]) < parentArea) {
-				parent[i] = int(j);
-				parentArea = std::abs(areas[j]);
-			}
-		}
-	}
-	std::vector<int> depth(contourCount, 0);
-	for (size_t i = 0; i < contourCount; ++i) {
-		int cursor = parent[i];
-		while (cursor >= 0) {
-			if (++depth[i] > int(contourCount))
-				return false;
-			cursor = parent[size_t(cursor)];
-		}
-	}
-
-	std::vector<int> triangles;
-	long double expectedDoubleArea = 0;
-	for (size_t outerIndex = 0; outerIndex < contourCount; ++outerIndex) {
-		if (depth[outerIndex] % 2 != 0)
-			continue;
-		std::vector<IndexedPoint2> merged = contours[outerIndex];
-		if (SignedDoubleArea(merged) < 0)
-			std::reverse(merged.begin(), merged.end());
-		expectedDoubleArea += std::abs(areas[outerIndex]);
-
-		std::vector<std::vector<IndexedPoint2>> holes;
-		for (size_t i = 0; i < contourCount; ++i) {
-			if (parent[i] != int(outerIndex))
-				continue;
-			std::vector<IndexedPoint2> hole = contours[i];
-			if (SignedDoubleArea(hole) > 0)
-				std::reverse(hole.begin(), hole.end());
-			expectedDoubleArea -= std::abs(areas[i]);
-			holes.push_back(std::move(hole));
-		}
-		std::sort(holes.begin(), holes.end(), [](const auto &a, const auto &b) {
-			const auto leftmostX = [](const auto &contour) {
-				double x = contour[0].point.X();
-				for (const auto &point : contour)
-					x = std::min(x, point.point.X());
-				return x;
-			};
-			return leftmostX(a) < leftmostX(b);
-		});
-		for (const auto &hole : holes)
-			if (!MergeHole(merged, hole, holes, epsilon))
-				return false;
-		if (!TessellateWeaklySimpleContour(merged, triangles, epsilon))
-			return false;
-	}
-
-	long double triangleDoubleArea = 0;
-	for (size_t i = 0; i < triangles.size(); i += 3) {
-		const int ia = triangles[i];
-		const int ib = triangles[i + 1];
-		const int ic = triangles[i + 2];
-		if (ia == ib || ib == ic || ic == ia)
-			return false;
-		const Point2d &a = flatPoints[size_t(ia)];
-		const Point2d &b = flatPoints[size_t(ib)];
-		const Point2d &c = flatPoints[size_t(ic)];
-		const long double triangleArea = Orient2D(a, b, c);
-		if (triangleArea <= epsilon)
-			return false;
-		triangleDoubleArea += triangleArea;
-		const Point2d centroid(
-			(a.X() + b.X() + c.X()) / 3,
-			(a.Y() + b.Y() + c.Y()) / 3);
-		int containingContours = 0;
-		for (const auto &contour : contours)
-			containingContours += PointInContour(centroid, contour, epsilon) ? 1 : 0;
-		if (containingContours % 2 == 0)
-			return false;
-	}
-	const long double areaTolerance = std::max(
-		std::abs(expectedDoubleArea) * 1e-12L,
-		epsilon * flatPoints.size() * 4);
-	if (expectedDoubleArea <= epsilon
-		|| std::abs(triangleDoubleArea - expectedDoubleArea) > areaTolerance)
-		return false;
-
-	if (flip)   // ear clipping guarantees validity, not quality: long contours give fans of slivers
-		FlipToConstrainedDelaunay(triangles, {},
-			[&](int a, int b, int c) { return Orient2D(flatPoints[size_t(a)], flatPoints[size_t(b)], flatPoints[size_t(c)]); },
-			[&](int a, int b) { return (flatPoints[size_t(a)] - flatPoints[size_t(b)]).SquaredNorm(); });
+	ConstrainedDelaunay2 cdt(vertices);
+	cdt.InsertAll();
+	for (const auto &s : segments)
+		if (!cdt.InsertSegment(vertexOf[size_t(s.first)], vertexOf[size_t(s.second)])) return false;
+	std::vector<int> triangles = cdt.EvenOddRegion();
+	if (triangles.empty()) return false;
+	for (int &v : triangles) v = inputOf[size_t(v)];
 	output.insert(output.end(), triangles.begin(), triangles.end());
 	return true;
 }
@@ -1298,16 +1281,23 @@ bool EarClipContours(
  * constrained Delaunay triangulation.
  *
  * Contours may have arbitrary winding and order and may describe disconnected
- * regions, holes, and islands nested to any depth. They must not cross, touch,
- * overlap, or contain repeated points. Output indices address the input points
- * flattened in contour order and all triangles are counter-clockwise. False
- * means that the input is invalid or cannot be triangulated reliably and leaves
- * output unchanged.
+ * regions, holes, and islands nested to any depth. They may touch: repeated
+ * points are merged (triangles use the first input index of each), a vertex on
+ * a segment splits it, and a segment given twice, by two contours sharing an
+ * edge or by a zero-width spike, bounds nothing. Segments must not cross away
+ * from a vertex. Every decision is exact, on the coordinates as given. Output
+ * indices address the input points flattened in contour order and all
+ * triangles are counter-clockwise. False means that a contour has fewer than
+ * three points or a non-finite coordinate, that two segments cross, or that the
+ * region is empty, and leaves output unchanged.
+ *
+ * Expected O(n log n): points inserted in a biased randomized order, segments
+ * recovered by flips (Sloan), the region found by an even-odd flood.
  */
 template <class CONTOUR_CONTAINER>
 bool TessellatePlanarContours2(const CONTOUR_CONTAINER &inputContours, std::vector<int> &output)
 {
-	return planar_polygon_detail::EarClipContours(inputContours, output, true);
+	return planar_polygon_detail::ConstrainedDelaunayContours(inputContours, output);
 }
 
 /**
@@ -1386,11 +1376,12 @@ bool TessellatePlanarContours3(const CONTOUR_CONTAINER &contours, std::vector<in
 		}
 	}
 	std::vector<int> triangles;
-	if (!planar_polygon_detail::EarClipContours(projected, triangles, false))
+	if (!planar_polygon_detail::ConstrainedDelaunayContours(projected, triangles))
 		return false;
 	{
 		// The projection along an axis keeps orientations, so convexity is decided on it
-		// exactly, but not angles: those are measured on the contours themselves.
+		// exactly, but not angles: the triangulation that is Delaunay in the projection is
+		// flipped to the one that is Delaunay on the contours themselves.
 		std::vector<Point2d> flatProjected;
 		std::vector<Point3d> flatRelative;
 		for (size_t i = 0; i < relative.size(); ++i) {
