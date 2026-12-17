@@ -33,6 +33,7 @@
 #include <queue>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include <vcg/space/point2.h>
@@ -601,14 +602,31 @@ struct FlipTriangulation
 	double MaxCos(int a, int b, int c) const
 	{
 		const double ab = len2(a, b), bc = len2(b, c), ca = len2(c, a);
-		return std::max({ (ab + ca - bc) / (2 * std::sqrt(ab * ca)),
-		                  (ab + bc - ca) / (2 * std::sqrt(ab * bc)),
-		                  (bc + ca - ab) / (2 * std::sqrt(bc * ca)) });
+		const double lab = std::sqrt(ab), lbc = std::sqrt(bc), lca = std::sqrt(ca);   // products of lengths, not of squares, stay in range
+		return std::max({ (ab + ca - bc) / (2 * lab * lca),
+		                  (ab + bc - ca) / (2 * lab * lbc),
+		                  (bc + ca - ab) / (2 * lbc * lca) });
 	}
-	/// Lawson's flips over the queued edges: an edge that is not fixed is flipped when its two
-	/// triangles form a strictly convex quad and the flip increases the smaller of their
-	/// smallest angles, which for a convex quad is the Delaunay choice. Each flip strictly
-	/// improves the sorted angles, so the flips stop. Boundary edges, with one triangle, stay.
+	/// The cosine of the angle at c of the triangle (a, b, c), the one facing the edge (a, b).
+	double CosAt(int c, int a, int b) const
+	{
+		const double ca = len2(c, a), cb = len2(c, b);
+		return (ca + cb - len2(a, b)) / (2 * std::sqrt(ca) * std::sqrt(cb));
+	}
+	/// Lawson's flips over the queued edges: an edge (a, b) that is not fixed is flipped when its
+	/// two triangles (a, b, c) and (b, a, d) form a strictly convex quad and it is not locally
+	/// Delaunay: d is inside the circle through a, b, c, that is the angles at c and d facing
+	/// it add up to more than pi, cos C + cos D < 0. This is the incircle test written with
+	/// lengths alone, so it holds in the metric of len2. The flips then stop (each lowers the
+	/// lifted surface of the Delaunay lifting map) at the constrained Delaunay triangulation.
+	/// Boundary edges, with one triangle, stay. The small tolerance only keeps nearly cocircular
+	/// quads from flipping back and forth.
+	///
+	/// (Comparing the smallest angles instead, as this did before, is equivalent in exact
+	/// arithmetic but not in floating point: in a thin region the smallest angle often sits at
+	/// a corner the flip barely changes, so the Delaunay choice improves it by less than any
+	/// tolerance, and visibly non-Delaunay triangles stayed. Their circumcenters fall outside
+	/// the region, which breaks the quality refinement built on these flips.)
 	void Legalize(std::deque<std::pair<int, int>> &queue)
 	{
 		while (!queue.empty()) {
@@ -618,7 +636,7 @@ struct FlipTriangulation
 			if (fixed(a, b) || !Find(a, b, p1) || !Find(b, a, p2)) continue;
 			const int c = Apex(p1), d = Apex(p2);
 			if (!(orient(c, a, d) > 0 && orient(d, b, c) > 0)) continue;
-			if (!(std::max(MaxCos(c, a, d), MaxCos(d, b, c)) < std::max(MaxCos(a, b, c), MaxCos(b, a, d)) - 1e-12)) continue;
+			if (!(CosAt(c, a, b) + CosAt(d, b, a) < -1e-12)) continue;
 			Set(p1 - p1 % 3, c, a, d);
 			Set(p2 - p2 % 3, d, b, c);
 			queue.insert(queue.end(), { {a, d}, {d, b}, {b, c}, {c, a} });
@@ -646,9 +664,9 @@ FlipTriangulation<ORIENT, LEN2, FIXED> MakeFlipTriangulation(std::vector<int> &t
  *
  * \a tris holds counterclockwise triangles as index triples. An interior edge that is
  * not in \a fixed (pairs, smaller index first) is flipped when its two triangles form a
- * strictly convex quad and the flip increases the smaller of their smallest angles, which
- * for a convex quad is the Delaunay choice; each flip strictly improves the sorted angles,
- * so the flips stop. Boundary edges, having one triangle, never flip. \a orient(a, b, c)
+ * strictly convex quad and it is not locally Delaunay (the two angles facing it add up to
+ * more than pi); the flips stop at the constrained Delaunay triangulation. Boundary edges,
+ * having one triangle, never flip. \a orient(a, b, c)
  * decides convexity and should have an exact sign (Orient2D); \a len2(a, b) is the squared
  * length the angles are measured with, which may differ from the frame \a orient works in:
  * a projection or a barycentric frame keeps orientations but not angles.
@@ -670,7 +688,7 @@ struct PlanarRefinement
 {
 	double minAngle = 20;        ///< degrees; no triangle should have a smaller angle, unless the input forces it
 	bool splitBoundary = false;  ///< may points be added on the boundary edges? Needed for the guarantee near the boundary
-	int maxSteiner = -1;         ///< at most this many points; negative: twenty times the input points, plus a hundred
+	int maxSteiner = -1;         ///< at most this many points; negative: a default sized on the input, see RefinePlanarTriangulation2
 };
 
 /// A point RefinePlanarTriangulation2 added, and how: on the boundary edge from input point
@@ -712,7 +730,15 @@ struct SteinerPoint
  *
  * Returns the number of points added. Below about 20.7 degrees the refinement provably
  * stops; up to about 33 it does in practice; the budget \a opt.maxSteiner stops it in any
- * case, and \a opt.minAngle is clamped to 34.
+ * case, and \a opt.minAngle is clamped to 34. The default budget is twenty times the input
+ * points plus a hundred and, with \a opt.splitBoundary, four times the boundary length over
+ * its shortest edge: a thin region needs points along its whole boundary, spaced like its
+ * width (a 1:N rectangle about N). It is capped at 2^24 points, to bound memory.
+ *
+ * A boundary edge is not split once its midpoint would round onto an endpoint, so the
+ * refinement never makes duplicate points or degenerate triangles; where that happens (edges
+ * a few units in the last place long, for coordinates large next to the region) it stops
+ * short of \a opt.minAngle there.
  */
 inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<int> &tris,
                                       const PlanarRefinement &opt, std::vector<SteinerPoint> &added)
@@ -724,7 +750,6 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 	if (!(minAngle > 0) || tris.empty()) return 0;
 	const double cosMax = std::cos(minAngle);
 	const double offDistance = 0.475 / std::tan(minAngle / 2);   // from the shortest edge, times its length
-	const int budget = opt.maxSteiner >= 0 ? opt.maxSteiner : 20 * inputCount + 100;
 	typedef std::uint64_t Key;
 	const auto ukey = [](int a, int b) { return (Key(std::uint32_t(std::min(a, b))) << 32) | std::uint32_t(std::max(a, b)); };
 
@@ -739,6 +764,17 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			const int a = tris[i], b = tris[i - i % 3 + (i + 1) % 3];
 			if (count[ukey(a, b)] == 1) { segmentOf[ukey(a, b)] = int(segments.size()); segments.push_back({{a, b}}); }
 		}
+	}
+	int budget = opt.maxSteiner;
+	if (budget < 0) {
+		double length = 0, shortest = std::numeric_limits<double>::max();
+		for (const auto &s : segments) {
+			const double l = std::sqrt((points[size_t(s[0])] - points[size_t(s[1])]).SquaredNorm());
+			length += l;
+			if (l > 0) shortest = std::min(shortest, l);
+		}
+		const double perBoundary = opt.splitBoundary && length > 0 ? 4 * length / shortest : 0;
+		budget = int(std::min(20.0 * inputCount + 100 + perBoundary, double(1 << 24)));
 	}
 	const auto onSegment = [&](int p, int s) {
 		return p == segments[size_t(s)][0] || p == segments[size_t(s)][1] || pointSegment[size_t(p)] == s;
@@ -800,13 +836,21 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 		return around;
 	};
 	std::deque<std::pair<int, int>> encroached;   // boundary edges to split
-	// After v went in: test the triangles around it, and list the boundary edges it encroaches.
+	std::unordered_set<Key> unsplittable;          // boundary edges too short to split in double
+	const auto splittable = [&](int a, int b) { return unsplittable.count(ukey(a, b)) == 0; };
+	// After v went in: queue the triangles around it that are bad. With \a enc, also list the
+	// boundary edges of those triangles that are encroached on by the opposite vertex: the
+	// edges facing v, and, when v was added on the boundary, the two halves it split the edge
+	// into, whose opposite vertex may be the old one or a new one after the flips. Leaving the
+	// halves out keeps long encroached edges in place, so circumcenters fall outside the
+	// domain, and Ruppert's guarantee that they do not is lost.
 	const auto afterInsert = [&](int v, size_t t, std::vector<std::pair<int, int>> *enc) {
 		for (size_t c : star(v, t)) {
 			const int n = ft.Next(c), o = ft.Apex(c);
-			if (isBoundary(n, o) && encroaches(v, n, o)) {
-				if (enc) enc->push_back({n, o});
-			}
+			if (enc)
+				for (const std::array<int, 3> &e : { std::array<int, 3>{{n, o, v}}, {{v, n, o}}, {{o, v, n}} })
+					if (isBoundary(e[0], e[1]) && splittable(e[0], e[1]) && encroaches(e[2], e[0], e[1]))
+						enc->push_back({e[0], e[1]});
 			test(v, n, o);
 		}
 	};
@@ -816,7 +860,10 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 				encroached.push_back({tris[i], ft.Next(i)});
 
 	int steiner = 0;
-	// Split the boundary edge (a, b), triangle (a, b, c), at the point x on it.
+	// Split the boundary edge (a, b), triangle (a, b, c), at the point x on it. Instead, mark
+	// the edge unsplittable when x rounds onto an endpoint or would not make two
+	// counterclockwise triangles with c: the edge is down to a few units in the last place,
+	// and splitting it would make duplicate points and degenerate triangles.
 	const auto splitBoundaryEdge = [&](int a, int b) {
 		size_t pos;
 		if (!ft.Find(a, b, pos)) return;
@@ -832,8 +879,15 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			while (l < 1.5 * p2) p2 /= 2;
 			f = (a < inputCount) ? p2 / l : 1 - p2 / l;
 		}
+		const Point2d xp = points[size_t(a)] + (points[size_t(b)] - points[size_t(a)]) * f;
+		if (xp == points[size_t(a)] || xp == points[size_t(b)]
+		    || !(Orient2D(points[size_t(a)], xp, points[size_t(c)]) > 0)
+		    || !(Orient2D(xp, points[size_t(b)], points[size_t(c)]) > 0)) {
+			unsplittable.insert(ukey(a, b));
+			return;
+		}
 		const int x = int(points.size());
-		points.push_back(points[size_t(a)] + (points[size_t(b)] - points[size_t(a)]) * f);
+		points.push_back(xp);
 		pointSegment.push_back(s);
 		segmentOf.erase(ukey(a, b));
 		segmentOf[ukey(a, x)] = s;
@@ -860,7 +914,7 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			// point that was taken back, or lay between a bad triangle and its circumcenter.
 			const auto e = encroached.front();
 			encroached.pop_front();
-			if (isBoundary(e.first, e.second)) splitBoundaryEdge(e.first, e.second);
+			if (isBoundary(e.first, e.second) && splittable(e.first, e.second)) splitBoundaryEdge(e.first, e.second);
 			continue;
 		}
 		if (bad.empty()) break;
@@ -918,7 +972,7 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			pointSegment.pop_back();
 			// Beyond a boundary edge, or on one: that edge is in the way. Split it, if allowed,
 			// and come back to this triangle.
-			if (opt.splitBoundary && (where == Beyond || where == OnBoundary)) {
+			if (opt.splitBoundary && (where == Beyond || where == OnBoundary) && splittable(ea, eb)) {
 				encroached.push_back({ea, eb});
 				bad.push({ft.MaxCos(tri[0], tri[1], tri[2]), tri});
 			}
@@ -973,7 +1027,10 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			ft.Undo();
 			points.pop_back();
 			pointSegment.pop_back();
-			if (opt.splitBoundary) {
+			// Only the edges that can still be split: the triangle is tried again only after a
+			// split, which either adds a point or marks the edge, so the retries end.
+			enc.erase(std::remove_if(enc.begin(), enc.end(), [&](const auto &e) { return !splittable(e.first, e.second); }), enc.end());
+			if (opt.splitBoundary && !enc.empty()) {
 				encroached.insert(encroached.end(), enc.begin(), enc.end());
 				bad.push({ft.MaxCos(tri[0], tri[1], tri[2]), tri});
 			}
