@@ -258,10 +258,10 @@ inline bool PointInContour(
 }
 
 /// A hash map from edges, each a pair of vertex indices packed into one key, to values:
-/// open addressing with linear probing in one array, so that inserting and erasing, which
-/// the refinement does for every edge it rewrites, allocate nothing (std::unordered_map
-/// allocated a node each time, and that dominated the refinement). Kept at most half full;
-/// erasing shifts the following entries back, so no tombstones build up.
+/// open addressing with linear probing in one array, so that inserting and erasing allocate
+/// nothing (std::unordered_map allocates a node each time). Used to build FlipTriangulation's
+/// adjacency and for the refinement's boundary edges. Kept at most half full; erasing shifts
+/// the following entries back, so no tombstones build up.
 template <class V>
 struct EdgeMap
 {
@@ -328,15 +328,25 @@ struct EdgeMap
 	}
 };
 
-/// A triangulation as counterclockwise index triples, with the map from each directed
-/// edge to its triangle that flips and insertions need. Shared by the constrained Delaunay
-/// flips and the quality refinement. \a orient decides convexity and should have an exact
-/// sign; \a len2 is the squared length angles are measured with, which may differ from the
-/// frame \a orient works in (a projection or a barycentric frame keeps orientations, not
-/// angles); \a fixed(a, b) says whether an edge must stay.
+/// A triangulation as counterclockwise index triples, with the adjacency that flips and
+/// insertions need. Shared by the constrained Delaunay flips and the quality refinement.
+/// \a orient decides convexity and should have an exact sign; \a len2 is the squared length
+/// angles are measured with, which may differ from the frame \a orient works in (a projection
+/// or a barycentric frame keeps orientations, not angles); \a fixed(a, b) says whether an
+/// edge must stay.
 ///
-/// Optionally journaled: between BeginJournal() and Undo() every triangle written is
-/// remembered, so an insertion that turns out to be unwanted can be taken back.
+/// Corners are positions in tris; corner c holds a vertex and the edge from it to the next
+/// vertex of its triangle. Each corner knows the corner across its edge (opp) and each vertex
+/// one of its corners (vc), so a neighbor is one array read and an edge (a, b) is found by
+/// turning around a. (This replaces a hash map from directed edges to corners, whose random
+/// probes dominated the refinement.) A vertex where the region touches itself has several
+/// fans of triangles that do not reach each other; it keeps one corner in each (fans), so
+/// that Find stays complete. Such vertices come only from the input: flips and splits never
+/// make or merge fans.
+///
+/// Triangles are rewritten only by Flip, SplitTriangle and SplitEdge, which keep the
+/// adjacency. Optionally journaled: between BeginJournal() and Undo() every array write is
+/// logged, so an insertion that turns out to be unwanted can be taken back exactly.
 template <class ORIENT, class LEN2, class FIXED>
 struct FlipTriangulation
 {
@@ -344,64 +354,219 @@ struct FlipTriangulation
 	ORIENT orient;
 	LEN2 len2;
 	FIXED fixed;
-	EdgeMap<size_t> corner;   // directed edge (a, b) -> position of a in tris
+	std::vector<int> opp;     // per corner: the corner across its edge (where that edge runs back), -1 on the boundary
+	std::vector<int> vc;      // per vertex: one of its corners, -1 for none
+	std::vector<int> fanAt;   // per vertex: -1, or for a vertex with several fans where they are listed in fans
+	std::vector<int> fans;    // per such vertex: how many fans, then a corner in each
+	struct Queued { int a, b; size_t at; };
+	std::vector<Queued> work; // Legalize's queue, kept for its storage
+
+	static size_t NextCorner(size_t c) { return c % 3 == 2 ? c - 2 : c + 1; }
+	static size_t PrevCorner(size_t c) { return c % 3 == 0 ? c + 2 : c - 1; }
+	int Next(size_t pos) const { return tris[NextCorner(pos)]; }
+	int Apex(size_t pos) const { return tris[PrevCorner(pos)]; }
 
 	FlipTriangulation(std::vector<int> &t, ORIENT o, LEN2 l, FIXED f) : tris(t), orient(o), len2(l), fixed(f)
 	{
+		// The adjacency, from a map of the directed edges built once.
+		EdgeMap<int> corner;
 		corner.Reserve(tris.size());
-		for (size_t i = 0; i < tris.size(); i += 3) Index(i);
-	}
-	static std::uint64_t Key(int a, int b) { return EdgeMap<size_t>::Key(a, b); }
-	void Index(size_t t) { for (int k = 0; k < 3; ++k) corner[Key(tris[t + k], tris[t + (k + 1) % 3])] = t + k; }
-	/// Forget the edges of the triangle at t -- those still mapped to it: rewriting two
-	/// triangles in turn, as a flip does, hands an edge from one to the other in between.
-	void Unindex(size_t t)
-	{
-		for (int k = 0; k < 3; ++k) {
-			const std::uint64_t key = Key(tris[t + k], tris[t + (k + 1) % 3]);
-			const size_t *pos = corner.Find(key);
-			if (pos && *pos - *pos % 3 == t) corner.Erase(key);
+		int top = -1;
+		for (size_t c = 0; c < tris.size(); ++c) {
+			corner[EdgeMap<int>::Key(tris[c], Next(c))] = int(c);
+			top = std::max(top, tris[c]);
+		}
+		opp.assign(tris.size(), -1);
+		for (size_t c = 0; c < tris.size(); ++c)
+			if (const int *q = corner.Find(EdgeMap<int>::Key(Next(c), tris[c]))) opp[c] = *q;
+		vc.assign(size_t(top + 1), -1);
+		fanAt.assign(size_t(top + 1), -1);
+		// An open fan has one corner whose previous edge, the one ending at its vertex, has no
+		// twin; a vertex with more than one such corner has several fans. (In the plane a
+		// vertex with a closed fan has no other.)
+		std::vector<int> ends(size_t(top + 1), 0);
+		for (size_t c = 0; c < tris.size(); ++c) {
+			vc[size_t(tris[c])] = int(c);
+			if (opp[PrevCorner(c)] < 0) ++ends[size_t(tris[c])];
+		}
+		for (size_t c = 0; c < tris.size(); ++c) {
+			const size_t v = size_t(tris[c]);
+			if (ends[v] < 2 || opp[PrevCorner(c)] >= 0) continue;
+			if (fanAt[v] < 0) {
+				fanAt[v] = int(fans.size());
+				fans.push_back(0);
+				fans.resize(fans.size() + size_t(ends[v]), -1);
+			}
+			const size_t at = size_t(fanAt[v]);
+			fans[at + 1 + size_t(fans[at]++)] = int(c);
 		}
 	}
-	/// The position in tris of a, in the triangle that has the directed edge (a, b).
+
+	/// In the fan of triangles around the vertex at corner c0, the triangle having the directed
+	/// edge from that vertex to w (\a out) or from w to it (not \a out), and in \a pos the
+	/// corner of that edge. Turns counterclockwise, then, if the fan is open, clockwise, for at
+	/// most \a limit steps. 1 when found, 0 when not in the fan, -1 when the limit came first.
+	int FindInFan(size_t c0, int w, bool out, size_t limit, size_t &pos) const
+	{
+		const auto match = [&](size_t c) {
+			if (out ? Next(c) != w : Apex(c) != w) return false;
+			pos = out ? c : PrevCorner(c);
+			return true;
+		};
+		size_t c = c0, steps = 0;
+		for (;;) {
+			if (match(c)) return 1;
+			if (++steps > limit) return -1;
+			const int n = opp[PrevCorner(c)];
+			if (n < 0) break;
+			c = size_t(n);
+			if (c == c0) return 0;
+		}
+		for (c = c0;;) {
+			const int o = opp[c];
+			if (o < 0) return 0;
+			c = NextCorner(size_t(o));
+			if (c == c0) return 0;
+			if (match(c)) return 1;
+			if (++steps > limit) return -1;
+		}
+	}
+	/// FindInFan over every fan of v.
+	int FindAround(int v, int w, bool out, size_t limit, size_t &pos) const
+	{
+		if (v < 0 || size_t(v) >= vc.size() || vc[size_t(v)] < 0) return 0;
+		if (fanAt[size_t(v)] < 0) return FindInFan(size_t(vc[size_t(v)]), w, out, limit, pos);
+		const size_t at = size_t(fanAt[size_t(v)]);
+		int result = 0;
+		for (int i = 1; i <= fans[at]; ++i) {
+			const int r = FindInFan(size_t(fans[at + size_t(i)]), w, out, limit, pos);
+			if (r == 1) return 1;
+			if (r < 0) result = -1;
+		}
+		return result;
+	}
+	/// The position in tris of a, in the triangle that has the directed edge (a, b). Turns
+	/// around a for a few steps, then around b: a vertex can have thousands of triangles (one
+	/// vertex of a fan-like triangulation of cocircular points), and the cost is then that of
+	/// the other end.
 	bool Find(int a, int b, size_t &pos) const
 	{
-		const size_t *p = corner.Find(Key(a, b));
-		if (!p) return false;
-		pos = *p;
-		return true;
+		const int r = FindAround(a, b, true, 16, pos);
+		if (r >= 0) return r == 1;
+		return FindAround(b, a, false, size_t(-1), pos) == 1;
 	}
-	int Next(size_t pos) const { return tris[pos - pos % 3 + (pos + 1) % 3]; }
-	int Apex(size_t pos) const { return tris[pos - pos % 3 + (pos + 2) % 3]; }
 
-	// The journal: the triangles there were before, and how many.
+	// The journal: every write to tris (0), opp (1), vc (2) and fans (3), with the old value,
+	// except to elements appended since BeginJournal(), which Undo() drops.
+	struct Write { int array; size_t index; int old; };
 	bool journaling = false;
-	size_t journalSize = 0;
-	std::vector<std::pair<size_t, std::array<int, 3>>> journal;
-	void BeginJournal() { journaling = true; journalSize = tris.size(); journal.clear(); }
+	size_t trisSize = 0, vertexSize = 0;
+	std::vector<Write> journal;
+	void BeginJournal() { journaling = true; trisSize = tris.size(); vertexSize = vc.size(); journal.clear(); }
 	void EndJournal() { journaling = false; }
-	void Set(size_t t, int a, int b, int c)
+	std::vector<int> &Array(int k) { return k == 0 ? tris : k == 1 ? opp : k == 2 ? vc : fans; }
+	/// Array k, element i, becomes v; logged when journaling.
+	void Put(int k, size_t i, int v)
 	{
-		if (journaling && t < journalSize
-		    && std::find_if(journal.begin(), journal.end(), [t](const auto &j) { return j.first == t; }) == journal.end())
-			journal.push_back({t, {{tris[t], tris[t + 1], tris[t + 2]}}});
-		Unindex(t);
-		tris[t] = a; tris[t + 1] = b; tris[t + 2] = c;
-		Index(t);
-	}
-	size_t Add(int a, int b, int c)
-	{
-		tris.insert(tris.end(), { a, b, c });
-		Index(tris.size() - 3);
-		return tris.size() - 3;
+		std::vector<int> &a = Array(k);
+		if (journaling && (k == 3 || i < (k == 2 ? vertexSize : trisSize))) journal.push_back({ k, i, a[i] });
+		a[i] = v;
 	}
 	void Undo()
 	{
-		for (size_t t = journalSize; t < tris.size(); t += 3) Unindex(t);
-		tris.resize(journalSize);
-		for (const auto &j : journal) { Unindex(j.first); for (int k = 0; k < 3; ++k) tris[j.first + k] = j.second[k]; }
-		for (const auto &j : journal) Index(j.first);
+		for (auto w = journal.rbegin(); w != journal.rend(); ++w) Array(w->array)[w->index] = w->old;
+		tris.resize(trisSize);
+		opp.resize(trisSize);
+		vc.resize(vertexSize);
+		fanAt.resize(vertexSize);
 		journaling = false;
+	}
+	/// Corner p and corner q (or the boundary, q < 0) face each other.
+	void Link(size_t p, int q)
+	{
+		Put(1, p, q);
+		if (q >= 0) Put(1, size_t(q), int(p));
+	}
+	/// Triangle t becomes (a, b, c), appended when t is the end of tris; its adjacency is set
+	/// apart, with Link.
+	void Triangle(size_t t, int a, int b, int c)
+	{
+		if (t == tris.size()) { tris.insert(tris.end(), { a, b, c }); opp.insert(opp.end(), { -1, -1, -1 }); }
+		else { Put(0, t, a); Put(0, t + 1, b); Put(0, t + 2, c); }
+	}
+	/// After the triangles at \a ts were rewritten: point their vertices at corners in them
+	/// (every vertex of the triangles before is in them after), new vertices included.
+	void Register(std::initializer_list<size_t> ts)
+	{
+		for (size_t t : ts)
+			for (size_t c = t; c < t + 3; ++c) {
+				const size_t v = size_t(tris[c]);
+				if (v >= vc.size()) { vc.resize(v + 1, -1); fanAt.resize(v + 1, -1); }
+				Put(2, v, int(c));
+				if (fanAt[v] < 0) continue;
+				// A fan's corner in a rewritten triangle moves to v's corner there.
+				const size_t at = size_t(fanAt[v]);
+				for (size_t i = at + 1; i <= at + size_t(fans[at]); ++i)
+					for (size_t u : ts)
+						if (size_t(fans[i]) - size_t(fans[i]) % 3 == u && tris[size_t(fans[i])] != int(v)) Put(3, i, int(c));
+			}
+	}
+
+	/// Flip the edge (a, b) at corner p1, of t = (a, b, c), shared with u = (b, a, d): t
+	/// becomes (c, a, d) and u (d, b, c), in their slots.
+	void Flip(size_t p1)
+	{
+		const size_t p2 = size_t(opp[p1]), t = p1 - p1 % 3, u = p2 - p2 % 3;
+		const int a = tris[p1], b = Next(p1), c = Apex(p1), d = Apex(p2);
+		const int bc = opp[NextCorner(p1)], ca = opp[PrevCorner(p1)], ad = opp[NextCorner(p2)], db = opp[PrevCorner(p2)];
+		Triangle(t, c, a, d);
+		Triangle(u, d, b, c);
+		Link(t, ca); Link(t + 1, ad); Link(t + 2, int(u + 2));
+		Link(u, db); Link(u + 1, bc);
+		Register({ t, u });
+	}
+	/// Put the new vertex x inside triangle t = (a, b, c): t becomes (a, b, x), and (b, c, x),
+	/// (c, a, x) are appended. Its edges are queued for Legalize().
+	void SplitTriangle(size_t t, int x)
+	{
+		const int a = tris[t], b = tris[t + 1], c = tris[t + 2];
+		const int ab = opp[t], bc = opp[t + 1], ca = opp[t + 2];
+		const size_t t1 = tris.size(), t2 = t1 + 3;
+		Triangle(t, a, b, x);
+		Triangle(t1, b, c, x);
+		Triangle(t2, c, a, x);
+		Link(t, ab); Link(t + 1, int(t1 + 2)); Link(t + 2, int(t2 + 1));
+		Link(t1, bc); Link(t1 + 1, int(t2 + 2));
+		Link(t2, ca);
+		Register({ t, t1, t2 });
+		Queue(a, b, t); Queue(b, c, t1); Queue(c, a, t2);
+	}
+	/// Put the new vertex x on the edge (a, b) at corner p, of t = (a, b, c): t becomes
+	/// (a, x, c) and (x, b, c) is appended; when the edge has a twin, in u = (b, a, d), u
+	/// becomes (b, x, d) and (x, a, d) is appended too. The edges opposite x are queued for
+	/// Legalize().
+	void SplitEdge(size_t p, int x)
+	{
+		const size_t t = p - p % 3, t1 = tris.size();
+		const int a = tris[p], b = Next(p), c = Apex(p), q = opp[p];
+		const int bc = opp[NextCorner(p)], ca = opp[PrevCorner(p)];
+		Triangle(t, a, x, c);
+		Triangle(t1, x, b, c);
+		Link(t + 1, int(t1 + 2)); Link(t + 2, ca); Link(t1 + 1, bc);
+		Queue(b, c, t1 + 1); Queue(c, a, t + 2);
+		if (q < 0) {
+			Link(t, -1); Link(t1, -1);
+			Register({ t, t1 });
+			return;
+		}
+		const size_t u = size_t(q) - size_t(q) % 3, u1 = t1 + 3;
+		const int d = Apex(size_t(q)), ad = opp[NextCorner(size_t(q))], db = opp[PrevCorner(size_t(q))];
+		Triangle(u, b, x, d);
+		Triangle(u1, x, a, d);
+		Link(t, int(u1)); Link(t1, int(u));
+		Link(u + 1, int(u1 + 2)); Link(u + 2, db); Link(u1 + 1, ad);
+		Register({ t, t1, u, u1 });
+		Queue(a, d, u1 + 1); Queue(d, b, u + 2);
 	}
 
 	/// The largest cosine among the angles of (a, b, c): larger as its smallest angle shrinks.
@@ -433,27 +598,34 @@ struct FlipTriangulation
 	/// a corner the flip barely changes, so the Delaunay choice improves it by less than any
 	/// tolerance, and visibly non-Delaunay triangles stayed. Their circumcenters fall outside
 	/// the region, which breaks the quality refinement built on these flips.)
-	void Legalize(std::deque<std::pair<int, int>> &queue)
+	///
+	///
+	/// The queue is filled by Queue(), and by the splits with the edges around the new vertex.
+	/// Each edge carries the corner it was put at, used while it still holds the edge (a
+	/// directed edge is in one place only), so that it need not be looked up.
+	void Legalize()
 	{
-		while (!queue.empty()) {
-			const int a = queue.front().first, b = queue.front().second;
-			queue.pop_front();
-			size_t p1, p2;
-			if (fixed(a, b) || !Find(a, b, p1) || !Find(b, a, p2)) continue;
+		for (size_t head = 0; head < work.size(); ++head) {
+			const int a = work[head].a, b = work[head].b;
+			size_t p1 = work[head].at;
+			if (!(p1 < tris.size() && tris[p1] == a && Next(p1) == b) && !Find(a, b, p1)) continue;
+			if (opp[p1] < 0 || fixed(a, b)) continue;
+			const size_t p2 = size_t(opp[p1]), t = p1 - p1 % 3, u = p2 - p2 % 3;
 			const int c = Apex(p1), d = Apex(p2);
 			if (!(orient(c, a, d) > 0 && orient(d, b, c) > 0)) continue;
 			if (!(CosAt(c, a, b) + CosAt(d, b, a) < -1e-12)) continue;
-			Set(p1 - p1 % 3, c, a, d);
-			Set(p2 - p2 % 3, d, b, c);
-			queue.insert(queue.end(), { {a, d}, {d, b}, {b, c}, {c, a} });
+			Flip(p1);   // t = (c, a, d), u = (d, b, c)
+			work.insert(work.end(), { { a, d, t + 1 }, { d, b, u }, { b, c, u + 1 }, { c, a, t } });
 		}
+		work.clear();
 	}
+	/// Queue the edge (a, b), at corner \a at if known, for Legalize().
+	void Queue(int a, int b, size_t at = size_t(-1)) { work.push_back({ a, b, at }); }
 	void LegalizeAll()
 	{
-		std::deque<std::pair<int, int>> queue;
 		for (size_t i = 0; i < tris.size(); ++i)
-			if (tris[i] < Next(i)) queue.push_back({tris[i], Next(i)});
-		Legalize(queue);
+			if (tris[i] < Next(i)) Queue(tris[i], Next(i), i);
+		Legalize();
 	}
 };
 
@@ -593,15 +765,18 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 	};
 	const auto len2 = [&](int a, int b) { return (points[size_t(a)] - points[size_t(b)]).SquaredNorm(); };
 	const auto isBoundary = [&](int a, int b) { return segmentOf.Contains(ukey(a, b)); };
-	auto ft = MakeFlipTriangulation(tris, orient, len2, isBoundary);
+	// The boundary edges have one triangle, so Legalize leaves them without being told.
+	auto ft = MakeFlipTriangulation(tris, orient, len2, [](int, int) { return false; });
 	// p inside the circle that has ab as diameter.
 	const auto encroaches = [&](int p, int a, int b) {
 		return (points[size_t(a)] - points[size_t(p)]).dot(points[size_t(b)] - points[size_t(p)]) < 0;
 	};
 
-	// The bad triangles, worst first: keyed by the cosine of the smallest angle.
-	std::priority_queue<std::pair<double, std::array<int, 3>>> bad;
-	const auto test = [&](int a, int b, int c) {
+	// The bad triangles, worst first: keyed by the cosine of the smallest angle, with their
+	// vertices and the corner of the first, which spares looking the triangle up while it is
+	// still there.
+	std::priority_queue<std::pair<double, std::array<int, 4>>> bad;
+	const auto test = [&](int a, int b, int c, size_t at) {
 		if (!(len2(a, b) > 0 && len2(b, c) > 0 && len2(c, a) > 0)) return;
 		const double cs = ft.MaxCos(a, b, c);
 		if (!(cs > cosMax)) return;
@@ -617,26 +792,27 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 					const double d1 = len2(j, p), d2 = len2(j, q);
 					if (d1 < 1.001 * d2 && d1 > 0.999 * d2) return;
 				}
-		bad.push({cs, {{a, b, c}}});
+		bad.push({cs, {{a, b, c, int(at)}}});
 	};
-	for (size_t t = 0; t < tris.size(); t += 3) test(tris[t], tris[t + 1], tris[t + 2]);
+	for (size_t t = 0; t < tris.size(); t += 3) test(tris[t], tris[t + 1], tris[t + 2], t);
 
 	// The corners of v in the triangles around it, starting from the triangle at slot t.
 	const auto star = [&](int v, size_t t) {
 		size_t start = t;
 		while (tris[start] != v) ++start;
 		std::vector<size_t> around;
-		size_t cur = start, next;
-		for (;;) {   // counterclockwise: the next triangle has the directed edge (v, apex)
+		size_t cur = start;
+		for (;;) {   // counterclockwise: across the edge (apex, v)
 			around.push_back(cur);
-			if (!ft.Find(v, ft.Apex(cur), next)) break;   // the boundary
-			if (next == start) return around;            // all the way round
-			cur = next;
+			const int next = ft.opp[ft.PrevCorner(cur)];
+			if (next < 0) break;                          // the boundary
+			if (size_t(next) == start) return around;     // all the way round
+			cur = size_t(next);
 		}
 		for (cur = start;;) {   // stopped by the boundary: clockwise from the start as well
-			size_t back;
-			if (!ft.Find(ft.Next(cur), v, back)) break;
-			cur = back - back % 3 + (back % 3 + 1) % 3;   // v's corner in that triangle
+			const int back = ft.opp[cur];                 // across the edge (v, next)
+			if (back < 0) break;
+			cur = ft.NextCorner(size_t(back));            // v's corner in that triangle
 			around.push_back(cur);
 		}
 		return around;
@@ -657,7 +833,7 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 				for (const std::array<int, 3> &e : { std::array<int, 3>{{n, o, v}}, {{v, n, o}}, {{o, v, n}} })
 					if (isBoundary(e[0], e[1]) && splittable(e[0], e[1]) && encroaches(e[2], e[0], e[1]))
 						enc->push_back({e[0], e[1]});
-			test(v, n, o);
+			test(v, n, o, c);
 		}
 	};
 	if (opt.splitBoundary)
@@ -699,10 +875,8 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 		segmentOf[ukey(a, x)] = s;
 		segmentOf[ukey(x, b)] = s;
 		const size_t t = pos - pos % 3;
-		ft.Set(t, a, x, c);
-		ft.Add(x, b, c);
-		std::deque<std::pair<int, int>> q{ {b, c}, {c, a} };
-		ft.Legalize(q);
+		ft.SplitEdge(pos, x);
+		ft.Legalize();
 		SteinerPoint sp;
 		const int o0 = segments[size_t(s)][0], o1 = segments[size_t(s)][1];
 		sp.a = o0; sp.b = o1;
@@ -724,10 +898,12 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			continue;
 		}
 		if (bad.empty()) break;
-		const std::array<int, 3> tri = bad.top().second;
+		const std::array<int, 4> tri = bad.top().second;
 		bad.pop();
-		size_t pos;
-		if (!ft.Find(tri[0], tri[1], pos) || ft.Apex(pos) != tri[2]) continue;   // gone meanwhile
+		size_t pos = size_t(tri[3]);
+		if (!(pos < tris.size() && tris[pos] == tri[0] && ft.Next(pos) == tri[1])
+		    && !ft.Find(tri[0], tri[1], pos)) continue;
+		if (ft.Apex(pos) != tri[2]) continue;   // gone meanwhile
 		// The circumcenter, or the off-center when it is closer to the shortest edge.
 		const Point2d &A = points[size_t(tri[0])], &B = points[size_t(tri[1])], &C = points[size_t(tri[2])];
 		const Point2d ab = B - A, ac = C - A;
@@ -750,6 +926,7 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 		enum { Inside, OnEdge, OnBoundary, Beyond, Nowhere } where = Nowhere;
 		size_t t = pos - pos % 3;
 		int ea = -1, eb = -1;
+		size_t onCorner = 0;   // for OnEdge, the corner of the edge (ea, eb)
 		for (size_t step = 0; step < tris.size(); ++step) {
 			int neg = -1, zeros = 0, zeroEdge = -1;
 			for (int k = 0; k < 3; ++k) {
@@ -761,14 +938,15 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			if (neg >= 0) {
 				ea = tris[t + neg]; eb = tris[t + (neg + 1) % 3];
 				if (isBoundary(ea, eb)) { where = Beyond; break; }
-				size_t back;
-				if (!ft.Find(eb, ea, back)) break;
-				t = back - back % 3;
+				const int back = ft.opp[t + size_t(neg)];
+				if (back < 0) break;
+				t = size_t(back) - size_t(back) % 3;
 				continue;
 			}
 			if (zeros == 0) where = Inside;
 			else if (zeros == 1) {
-				ea = tris[t + zeroEdge]; eb = tris[t + (zeroEdge + 1) % 3];
+				onCorner = t + size_t(zeroEdge);
+				ea = tris[onCorner]; eb = tris[t + (zeroEdge + 1) % 3];
 				where = isBoundary(ea, eb) ? OnBoundary : OnEdge;
 			}
 			break;
@@ -780,7 +958,7 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			// and come back to this triangle.
 			if (opt.splitBoundary && (where == Beyond || where == OnBoundary) && splittable(ea, eb)) {
 				encroached.push_back({ea, eb});
-				bad.push({ft.MaxCos(tri[0], tri[1], tri[2]), tri});
+				bad.push({ft.MaxCos(tri[0], tri[1], tri[2]), {{tri[0], tri[1], tri[2], int(pos)}}});
 			}
 			continue;
 		}
@@ -794,32 +972,9 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			sp.w[2] = 1 - sp.w[0] - sp.w[1];
 		}
 		ft.BeginJournal();
-		std::deque<std::pair<int, int>> legal;
-		if (where == Inside) {
-			const int a = tris[t], b = tris[t + 1], c = tris[t + 2];
-			ft.Set(t, a, b, xi);
-			ft.Add(b, c, xi);
-			ft.Add(c, a, xi);
-			legal = { {a, b}, {b, c}, {c, a} };
-		} else {
-			size_t p1, p2;
-			ft.Find(ea, eb, p1);
-			const bool twin = ft.Find(eb, ea, p2);
-			const int c = ft.Apex(p1);
-			const size_t t1 = p1 - p1 % 3;
-			ft.Set(t1, ea, xi, c);
-			ft.Add(xi, eb, c);
-			legal = { {eb, c}, {c, ea} };
-			if (twin) {
-				const int dd = ft.Apex(p2);
-				const size_t t2 = p2 - p2 % 3;
-				ft.Set(t2, eb, xi, dd);
-				ft.Add(xi, ea, dd);
-				legal.insert(legal.end(), { {ea, dd}, {dd, eb} });
-			}
-			t = t1;
-		}
-		ft.Legalize(legal);
+		if (where == Inside) ft.SplitTriangle(t, xi);
+		else ft.SplitEdge(onCorner, xi);
+		ft.Legalize();
 		std::vector<std::pair<int, int>> enc;
 		for (size_t c : star(xi, t)) {
 			const int n = ft.Next(c), o = ft.Apex(c);
@@ -838,7 +993,7 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			enc.erase(std::remove_if(enc.begin(), enc.end(), [&](const auto &e) { return !splittable(e.first, e.second); }), enc.end());
 			if (opt.splitBoundary && !enc.empty()) {
 				encroached.insert(encroached.end(), enc.begin(), enc.end());
-				bad.push({ft.MaxCos(tri[0], tri[1], tri[2]), tri});
+				bad.push({ft.MaxCos(tri[0], tri[1], tri[2]), {{tri[0], tri[1], tri[2], int(pos)}}});
 			}
 			continue;
 		}
