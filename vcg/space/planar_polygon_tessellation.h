@@ -30,7 +30,6 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
-#include <queue>
 #include <random>
 #include <set>
 #include <utility>
@@ -338,7 +337,9 @@ struct EdgeMap
 /// Corners are positions in tris; corner c holds a vertex and the edge from it to the next
 /// vertex of its triangle. Each corner knows the corner across its edge (opp) and each vertex
 /// one of its corners (vc), so a neighbor is one array read and an edge (a, b) is found by
-/// turning around a. (This replaces a hash map from directed edges to corners, whose random
+/// turning around a. A boundary corner, with no triangle across, holds -1 - tag instead: a
+/// label of the caller's for that edge (0 unless set with SetTag), which flips and splits
+/// carry along, the two halves of a split boundary edge both keeping it. (This replaces a hash map from directed edges to corners, whose random
 /// probes dominated the refinement.) A vertex where the region touches itself has several
 /// fans of triangles that do not reach each other; it keeps one corner in each (fans), so
 /// that Find stays complete. Such vertices come only from the input: flips and splits never
@@ -354,7 +355,7 @@ struct FlipTriangulation
 	ORIENT orient;
 	LEN2 len2;
 	FIXED fixed;
-	std::vector<int> opp;     // per corner: the corner across its edge (where that edge runs back), -1 on the boundary
+	std::vector<int> opp;     // per corner: the corner across its edge (where that edge runs back); on the boundary -1 - tag
 	std::vector<int> vc;      // per vertex: one of its corners, -1 for none
 	std::vector<int> fanAt;   // per vertex: -1, or for a vertex with several fans where they are listed in fans
 	std::vector<int> fans;    // per such vertex: how many fans, then a corner in each
@@ -481,7 +482,11 @@ struct FlipTriangulation
 		fanAt.resize(vertexSize);
 		journaling = false;
 	}
-	/// Corner p and corner q (or the boundary, q < 0) face each other.
+	/// The tag of boundary corner c (opp[c] < 0).
+	int Tag(size_t c) const { return -1 - opp[c]; }
+	/// Boundary corner c gets \a tag, at least 0; not journaled.
+	void SetTag(size_t c, int tag) { opp[c] = -1 - tag; }
+	/// Corner p and corner q face each other, or p is on the boundary with the tag in q < 0.
 	void Link(size_t p, int q)
 	{
 		Put(1, p, q);
@@ -555,7 +560,7 @@ struct FlipTriangulation
 		Link(t + 1, int(t1 + 2)); Link(t + 2, ca); Link(t1 + 1, bc);
 		Queue(b, c, t1 + 1); Queue(c, a, t + 2);
 		if (q < 0) {
-			Link(t, -1); Link(t1, -1);
+			Link(t, q); Link(t1, q);   // both halves keep the boundary tag
 			Register({ t, t1 });
 			return;
 		}
@@ -730,19 +735,24 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 	const double offDistance = 0.475 / std::tan(minAngle / 2);   // from the shortest edge, times its length
 	const auto ukey = [](int a, int b) { return EdgeMap<int>::UndirectedKey(a, b); };
 
-	// The boundary edges, each remembered as a piece of the input edge it came from.
+	// The boundary edges, each remembered as a piece of the input edge it came from: the tag
+	// of its corner in the triangulation (FlipTriangulation::Tag) indexes segments.
 	std::vector<std::array<int, 2>> segments;            // the input boundary edges
-	EdgeMap<int> segmentOf;                               // current boundary edge -> input edge
 	std::vector<int> pointSegment(points.size(), -1);     // the input edge a point was added on
-	{
-		EdgeMap<int> count;
-		count.Reserve(tris.size());
-		for (size_t i = 0; i < tris.size(); ++i) ++count[ukey(tris[i], tris[i - i % 3 + (i + 1) % 3])];
-		for (size_t i = 0; i < tris.size(); ++i) {
-			const int a = tris[i], b = tris[i - i % 3 + (i + 1) % 3];
-			if (*count.Find(ukey(a, b)) == 1) { segmentOf[ukey(a, b)] = int(segments.size()); segments.push_back({{a, b}}); }
-		}
-	}
+	const auto onSegment = [&](int p, int s) {
+		return p == segments[size_t(s)][0] || p == segments[size_t(s)][1] || pointSegment[size_t(p)] == s;
+	};
+	// Points added on an input edge are on it exactly: three points of one edge are collinear.
+	const auto orient = [&](int a, int b, int c) -> long double {
+		for (int s : { pointSegment[size_t(a)], pointSegment[size_t(b)], pointSegment[size_t(c)] })
+			if (s >= 0 && onSegment(a, s) && onSegment(b, s) && onSegment(c, s)) return 0;
+		return Orient2D(points[size_t(a)], points[size_t(b)], points[size_t(c)]);
+	};
+	const auto len2 = [&](int a, int b) { return (points[size_t(a)] - points[size_t(b)]).SquaredNorm(); };
+	// The boundary edges have one triangle, so Legalize leaves them without being told.
+	auto ft = MakeFlipTriangulation(tris, orient, len2, [](int, int) { return false; });
+	for (size_t c = 0; c < tris.size(); ++c)
+		if (ft.opp[c] < 0) { ft.SetTag(c, int(segments.size())); segments.push_back({{tris[c], ft.Next(c)}}); }
 	int budget = opt.maxSteiner;
 	if (budget < 0) {
 		double length = 0, shortest = std::numeric_limits<double>::max();
@@ -754,28 +764,38 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 		const double perBoundary = opt.splitBoundary && length > 0 ? 4 * length / shortest : 0;
 		budget = int(std::min(20.0 * inputCount + 100 + perBoundary, double(1 << 24)));
 	}
-	const auto onSegment = [&](int p, int s) {
-		return p == segments[size_t(s)][0] || p == segments[size_t(s)][1] || pointSegment[size_t(p)] == s;
-	};
-	// Points added on an input edge are on it exactly: three points of one edge are collinear.
-	const auto orient = [&](int a, int b, int c) -> long double {
-		for (int s : { pointSegment[size_t(a)], pointSegment[size_t(b)], pointSegment[size_t(c)] })
-			if (s >= 0 && onSegment(a, s) && onSegment(b, s) && onSegment(c, s)) return 0;
-		return Orient2D(points[size_t(a)], points[size_t(b)], points[size_t(c)]);
-	};
-	const auto len2 = [&](int a, int b) { return (points[size_t(a)] - points[size_t(b)]).SquaredNorm(); };
-	const auto isBoundary = [&](int a, int b) { return segmentOf.Contains(ukey(a, b)); };
-	// The boundary edges have one triangle, so Legalize leaves them without being told.
-	auto ft = MakeFlipTriangulation(tris, orient, len2, [](int, int) { return false; });
 	// p inside the circle that has ab as diameter.
 	const auto encroaches = [&](int p, int a, int b) {
 		return (points[size_t(a)] - points[size_t(p)]).dot(points[size_t(b)] - points[size_t(p)]) < 0;
 	};
 
-	// The bad triangles, worst first: keyed by the cosine of the smallest angle, with their
-	// vertices and the corner of the first, which spares looking the triangle up while it is
-	// still there.
-	std::priority_queue<std::pair<double, std::array<int, 4>>> bad;
+	// The bad triangles, worst first, with their vertices and the corner of the first, which
+	// spares looking the triangle up while it is still there. A bucket queue, as in Triangle:
+	// buckets by smallest angle, roughly linear in it (by the square root of 1 - cos), first in
+	// first out within one. A heap ordered them exactly, at a logarithmic cost that showed.
+	// The order changes how many points are added, within a few percent on most inputs, up
+	// to 15% more on cocircular ones; last in first out within a bucket did worse there.
+	constexpr int bucketCount = 1024;
+	std::vector<std::vector<std::array<int, 4>>> bucket(bucketCount);
+	std::vector<size_t> bucketHead(bucketCount, 0);   // the first entry of each not yet taken
+	int topBucket = -1;                               // no bucket above it has entries
+	const auto pushBad = [&](double cs, const std::array<int, 4> &t) {
+		const double s = std::sqrt(std::max(0.0, (1 - cs) / (1 - cosMax)));
+		const int b = std::clamp(int((1 - s) * bucketCount), 0, bucketCount - 1);
+		bucket[size_t(b)].push_back(t);
+		topBucket = std::max(topBucket, b);
+	};
+	// The worst bad triangle, taken off the queue; false when there is none.
+	const auto popBad = [&](std::array<int, 4> &t) {
+		for (; topBucket >= 0; --topBucket) {
+			std::vector<std::array<int, 4>> &q = bucket[size_t(topBucket)];
+			size_t &h = bucketHead[size_t(topBucket)];
+			if (h < q.size()) { t = q[h++]; return true; }
+			q.clear();   // drained: its storage is reused from the start
+			h = 0;
+		}
+		return false;
+	};
 	const auto test = [&](int a, int b, int c, size_t at) {
 		if (!(len2(a, b) > 0 && len2(b, c) > 0 && len2(c, a) > 0)) return;
 		const double cs = ft.MaxCos(a, b, c);
@@ -792,15 +812,17 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 					const double d1 = len2(j, p), d2 = len2(j, q);
 					if (d1 < 1.001 * d2 && d1 > 0.999 * d2) return;
 				}
-		bad.push({cs, {{a, b, c, int(at)}}});
+		pushBad(cs, {{a, b, c, int(at)}});
 	};
 	for (size_t t = 0; t < tris.size(); t += 3) test(tris[t], tris[t + 1], tris[t + 2], t);
 
-	// The corners of v in the triangles around it, starting from the triangle at slot t.
-	const auto star = [&](int v, size_t t) {
+	// The corners of v in the triangles around it, starting from the triangle at slot t; in a
+	// buffer reused from one call to the next.
+	std::vector<size_t> around;
+	const auto star = [&](int v, size_t t) -> const std::vector<size_t> & {
 		size_t start = t;
 		while (tris[start] != v) ++start;
-		std::vector<size_t> around;
+		around.clear();
 		size_t cur = start;
 		for (;;) {   // counterclockwise: across the edge (apex, v)
 			around.push_back(cur);
@@ -820,36 +842,38 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 	std::deque<std::pair<int, int>> encroached;   // boundary edges to split
 	EdgeMap<bool> unsplittable;                    // boundary edges too short to split in double
 	const auto splittable = [&](int a, int b) { return !unsplittable.Contains(ukey(a, b)); };
-	// After v went in: queue the triangles around it that are bad. With \a enc, also list the
-	// boundary edges of those triangles that are encroached on by the opposite vertex: the
-	// edges facing v, and, when v was added on the boundary, the two halves it split the edge
-	// into, whose opposite vertex may be the old one or a new one after the flips. Leaving the
-	// halves out keeps long encroached edges in place, so circumcenters fall outside the
-	// domain, and Ruppert's guarantee that they do not is lost.
-	const auto afterInsert = [&](int v, size_t t, std::vector<std::pair<int, int>> *enc) {
+	// After v went in: queue the triangles around it that are bad. With \a listEncroached,
+	// also queue in encroached the boundary edges of those triangles that are encroached on by
+	// the opposite vertex: the edges facing v, and, when v was added on the boundary, the two
+	// halves it split the edge into, whose opposite vertex may be the old one or a new one
+	// after the flips. Leaving the halves out keeps long encroached edges in place, so
+	// circumcenters fall outside the domain, and Ruppert's guarantee that they do not is lost.
+	const auto afterInsert = [&](int v, size_t t, bool listEncroached) {
 		for (size_t c : star(v, t)) {
-			const int n = ft.Next(c), o = ft.Apex(c);
-			if (enc)
-				for (const std::array<int, 3> &e : { std::array<int, 3>{{n, o, v}}, {{v, n, o}}, {{o, v, n}} })
-					if (isBoundary(e[0], e[1]) && splittable(e[0], e[1]) && encroaches(e[2], e[0], e[1]))
-						enc->push_back({e[0], e[1]});
-			test(v, n, o, c);
+			if (listEncroached)
+				for (size_t e : { ft.NextCorner(c), c, ft.PrevCorner(c) })   // the edges (n, o), (v, n), (o, v)
+					if (ft.opp[e] < 0 && splittable(tris[e], ft.Next(e)) && encroaches(ft.Apex(e), tris[e], ft.Next(e)))
+						encroached.push_back({tris[e], ft.Next(e)});
+			test(v, ft.Next(c), ft.Apex(c), c);
 		}
 	};
 	if (opt.splitBoundary)
 		for (size_t i = 0; i < tris.size(); ++i)
-			if (isBoundary(tris[i], ft.Next(i)) && encroaches(ft.Apex(i), tris[i], ft.Next(i)))
+			if (ft.opp[i] < 0 && encroaches(ft.Apex(i), tris[i], ft.Next(i)))
 				encroached.push_back({tris[i], ft.Next(i)});
 
 	int steiner = 0;
-	// Split the boundary edge (a, b), triangle (a, b, c), at the point x on it. Instead, mark
-	// the edge unsplittable when x rounds onto an endpoint or would not make two
-	// counterclockwise triangles with c: the edge is down to a few units in the last place,
-	// and splitting it would make duplicate points and degenerate triangles.
+	std::vector<std::pair<int, int>> enc;   // per insertion, the boundary edges it encroaches on
+	std::array<int, 4> tri;
+	// Split the boundary edge (a, b), triangle (a, b, c), at the point x on it; nothing when
+	// (a, b) is no longer a boundary edge. Instead, mark the edge unsplittable when x rounds
+	// onto an endpoint or would not make two counterclockwise triangles with c: the edge is
+	// down to a few units in the last place, and splitting it would make duplicate points and
+	// degenerate triangles.
 	const auto splitBoundaryEdge = [&](int a, int b) {
 		size_t pos;
-		if (!ft.Find(a, b, pos)) return;
-		const int s = *segmentOf.Find(ukey(a, b));
+		if (!ft.Find(a, b, pos) || ft.opp[pos] >= 0) return;
+		const int s = ft.Tag(pos);
 		const int c = ft.Apex(pos);
 		// Midway, or next to an input vertex at a power-of-two distance from it: edges that
 		// meet at a small angle are then split at the same radii and stop encroaching.
@@ -871,9 +895,6 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 		const int x = int(points.size());
 		points.push_back(xp);
 		pointSegment.push_back(s);
-		segmentOf.Erase(ukey(a, b));
-		segmentOf[ukey(a, x)] = s;
-		segmentOf[ukey(x, b)] = s;
 		const size_t t = pos - pos % 3;
 		ft.SplitEdge(pos, x);
 		ft.Legalize();
@@ -883,9 +904,7 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 		sp.t = std::sqrt(len2(o0, x) / len2(o0, o1));
 		added.push_back(sp);
 		++steiner;
-		std::vector<std::pair<int, int>> enc;
-		afterInsert(x, t, &enc);
-		encroached.insert(encroached.end(), enc.begin(), enc.end());
+		afterInsert(x, t, true);
 	};
 
 	while (steiner < budget) {
@@ -894,12 +913,10 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			// point that was taken back, or lay between a bad triangle and its circumcenter.
 			const auto e = encroached.front();
 			encroached.pop_front();
-			if (isBoundary(e.first, e.second) && splittable(e.first, e.second)) splitBoundaryEdge(e.first, e.second);
+			if (splittable(e.first, e.second)) splitBoundaryEdge(e.first, e.second);
 			continue;
 		}
-		if (bad.empty()) break;
-		const std::array<int, 4> tri = bad.top().second;
-		bad.pop();
+		if (!popBad(tri)) break;
 		size_t pos = size_t(tri[3]);
 		if (!(pos < tris.size() && tris[pos] == tri[0] && ft.Next(pos) == tri[1])
 		    && !ft.Find(tri[0], tri[1], pos)) continue;
@@ -937,9 +954,8 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			}
 			if (neg >= 0) {
 				ea = tris[t + neg]; eb = tris[t + (neg + 1) % 3];
-				if (isBoundary(ea, eb)) { where = Beyond; break; }
 				const int back = ft.opp[t + size_t(neg)];
-				if (back < 0) break;
+				if (back < 0) { where = Beyond; break; }   // a boundary edge
 				t = size_t(back) - size_t(back) % 3;
 				continue;
 			}
@@ -947,7 +963,7 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			else if (zeros == 1) {
 				onCorner = t + size_t(zeroEdge);
 				ea = tris[onCorner]; eb = tris[t + (zeroEdge + 1) % 3];
-				where = isBoundary(ea, eb) ? OnBoundary : OnEdge;
+				where = ft.opp[onCorner] < 0 ? OnBoundary : OnEdge;
 			}
 			break;
 		}
@@ -958,7 +974,7 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			// and come back to this triangle.
 			if (opt.splitBoundary && (where == Beyond || where == OnBoundary) && splittable(ea, eb)) {
 				encroached.push_back({ea, eb});
-				bad.push({ft.MaxCos(tri[0], tri[1], tri[2]), {{tri[0], tri[1], tri[2], int(pos)}}});
+				pushBad(ft.MaxCos(tri[0], tri[1], tri[2]), {{tri[0], tri[1], tri[2], int(pos)}});
 			}
 			continue;
 		}
@@ -975,10 +991,10 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 		if (where == Inside) ft.SplitTriangle(t, xi);
 		else ft.SplitEdge(onCorner, xi);
 		ft.Legalize();
-		std::vector<std::pair<int, int>> enc;
+		enc.clear();
 		for (size_t c : star(xi, t)) {
-			const int n = ft.Next(c), o = ft.Apex(c);
-			if (isBoundary(n, o) && encroaches(xi, n, o)) enc.push_back({n, o});
+			const size_t e = ft.NextCorner(c);   // the edge facing xi
+			if (ft.opp[e] < 0 && encroaches(xi, tris[e], ft.Next(e))) enc.push_back({tris[e], ft.Next(e)});
 		}
 		if (!enc.empty()) {
 			// It would encroach on the boundary: take it back. The edges it encroaches on are
@@ -993,14 +1009,14 @@ inline int RefinePlanarTriangulation2(std::vector<Point2d> &points, std::vector<
 			enc.erase(std::remove_if(enc.begin(), enc.end(), [&](const auto &e) { return !splittable(e.first, e.second); }), enc.end());
 			if (opt.splitBoundary && !enc.empty()) {
 				encroached.insert(encroached.end(), enc.begin(), enc.end());
-				bad.push({ft.MaxCos(tri[0], tri[1], tri[2]), {{tri[0], tri[1], tri[2], int(pos)}}});
+				pushBad(ft.MaxCos(tri[0], tri[1], tri[2]), {{tri[0], tri[1], tri[2], int(pos)}});
 			}
 			continue;
 		}
 		ft.EndJournal();
 		added.push_back(sp);
 		++steiner;
-		afterInsert(xi, t, nullptr);
+		afterInsert(xi, t, false);
 	}
 	return steiner;
 }
