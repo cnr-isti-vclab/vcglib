@@ -1265,43 +1265,93 @@ public:
   }
 
   /**
-   * @brief BendingNeighbours: for each vertex of a compact polyline, its two neighbours.
+   * @brief CurveTerm: one term of the energy SmoothProjectBending() minimises, 1/2 |sum w[k] p[idx[k]]|^2.
    *
-   * @return one entry per vertex: the indices of its two neighbours when it has exactly two
-   * edges, {-1, -1} for an end (one edge), a junction (three or more) or an isolated vertex.
-   * Only the vertices with two neighbours carry a bending term (BendingEnergy()).
+   * A bending term is a uniform second difference, weights (1, -2, 1) on (a, i, b); a tension
+   * term is a first difference, weights (1, -1) on the two ends of an edge (n = 2).
    */
-  static std::vector<std::array<int, 2>> BendingNeighbours(const MeshType &poly)
+  struct CurveTerm { int n; int idx[3]; ScalarType w[3]; };
+
+  /**
+   * @brief CurveTerms: the energy terms of a compact polyline with VE adjacency, see SmoothProjectBending().
+   *
+   * A **strand** is a maximal chain of free vertices (not selected) with two edges each; its two
+   * **ends** are the vertices where the chain stops. A control point (selected) or an end of the
+   * polyline or a junction (one, or three or more, edges) is **corner-like** when it is selected
+   * and either carries cornerBit (when cornerBit is not 0) or does not have two edges. A strand
+   * whose two ends are both corner-like is a geodesic strand: each of its edges gets a tension
+   * term. Every other vertex with two edges gets a bending term, except a control point carrying
+   * cornerBit; a strand that closes on itself (a loop with no control point) bends.
+   *
+   * @param poly the polyline, compact, with VE adjacency
+   * @param cornerBit a vertex user bit (VertexType::NewBitFlag()) marking corner control points, or 0
+   * @return the terms, indices into poly.vert
+   */
+  static std::vector<CurveTerm> CurveTerms(const MeshType &poly, int cornerBit)
   {
-    std::vector<std::array<int, 2>> nbr(poly.vert.size(), std::array<int, 2>{-1, -1});
-    std::vector<int> deg(poly.vert.size(), 0);
+    const size_t n = poly.vert.size();
+    std::vector<std::array<int, 2>> nbr(n, std::array<int, 2>{-1, -1});
+    std::vector<int> deg(n, 0);
     for (const EdgeType &e : poly.edge)
       for (int j = 0; j < 2; ++j) {
         const size_t vi = tri::Index(poly, e.cV(j));
         if (deg[vi] < 2) nbr[vi][size_t(deg[vi])] = int(tri::Index(poly, e.cV(1 - j)));
         ++deg[vi];
       }
-    for (size_t i = 0; i < nbr.size(); ++i)
-      if (deg[i] != 2) nbr[i] = {-1, -1};
-    return nbr;
+    auto inStrand = [&](size_t i) { return deg[i] == 2 && !poly.vert[i].IsS(); };
+    auto cornerLike = [&](size_t i) {
+      return poly.vert[i].IsS() && (deg[i] != 2 || (poly.vert[i].cFlags() & cornerBit) != 0); };
+    // Walk each strand once, from any of its vertices, to both its ends.
+    std::vector<char> geodesic(n, 0), seen(n, 0);
+    for (size_t s = 0; s < n; ++s)
+    {
+      if (!inStrand(s) || seen[s]) continue;
+      std::vector<size_t> chain{s};
+      seen[s] = 1;
+      int ends[2] = {-1, -1};
+      for (int side = 0; side < 2; ++side)
+        for (size_t prev = s, cur = size_t(nbr[s][size_t(side)]); ; ) {
+          if (!inStrand(cur)) { ends[side] = int(cur); break; }
+          if (seen[cur]) break;  // a loop with no end
+          seen[cur] = 1;
+          chain.push_back(cur);
+          const size_t next = size_t(nbr[cur][0]) == prev ? size_t(nbr[cur][1]) : size_t(nbr[cur][0]);
+          prev = cur;
+          cur = next;
+        }
+      if (ends[0] >= 0 && ends[1] >= 0 && cornerLike(size_t(ends[0])) && cornerLike(size_t(ends[1])))
+        for (size_t c : chain) geodesic[c] = 1;
+    }
+    std::vector<CurveTerm> terms;
+    for (size_t i = 0; i < n; ++i)
+      if (deg[i] == 2 && !geodesic[i] && !(poly.vert[i].IsS() && cornerLike(i)))
+        terms.push_back(CurveTerm{3, {nbr[i][0], int(i), nbr[i][1]}, {1, -2, 1}});
+    for (const EdgeType &e : poly.edge)
+    {
+      const int a = int(tri::Index(poly, e.cV(0))), b = int(tri::Index(poly, e.cV(1)));
+      if (geodesic[size_t(a)] || geodesic[size_t(b)])
+        terms.push_back(CurveTerm{2, {a, b, b}, {1, -1, 0}});
+    }
+    return terms;
   }
 
   /**
-   * @brief BendingEnergy: half the sum of |p[a] - 2 p[i] + p[b]|^2 over the vertices i with two
-   * neighbours a, b (see BendingNeighbours()): the uniform second differences of the curve.
-   * It is zero on a uniformly sampled straight line; ends and junctions add nothing.
+   * @brief CurveEnergy: the sum of the terms (CurveTerms()) evaluated at positions p.
    */
-  static ScalarType BendingEnergy(const std::vector<CoordType> &p, const std::vector<std::array<int, 2>> &nbr)
+  static ScalarType CurveEnergy(const std::vector<CoordType> &p, const std::vector<CurveTerm> &terms)
   {
     ScalarType e = 0;
-    for (size_t i = 0; i < p.size(); ++i)
-      if (nbr[i][0] >= 0)
-        e += (p[size_t(nbr[i][0])] - p[i] * 2 + p[size_t(nbr[i][1])]).SquaredNorm();
+    for (const CurveTerm &t : terms) {
+      CoordType d(0, 0, 0);
+      for (int k = 0; k < t.n; ++k) d += p[size_t(t.idx[k])] * t.w[k];
+      e += d.SquaredNorm();
+    }
     return e / 2;
   }
 
   /**
-   * @brief SmoothProjectBending: the curve becomes smooth through its control points.
+   * @brief SmoothProjectBending: the curve becomes smooth through its control points, or turns
+   * at the ones marked as corners.
    *
    * Minimises the bending energy E(p) = 1/2 |D p|^2, D the uniform second differences at every
    * vertex with two neighbours, control points included, subject to the free vertices lying on
@@ -1310,6 +1360,14 @@ public:
    * like an interpolating spline, rather than making the corner that SmoothProject() leaves
    * between two geodesic strands. Ends leave straight, and the branches at a junction may still
    * meet at an angle, since no bending term is centred there.
+   *
+   * A control point carrying cornerBit has no bending term, so the curve may turn there; and a
+   * strand between two corner-like points (corners, ends of the polyline, junctions) gets tension
+   * terms, 1/2 |p[a] - p[b]|^2 per edge, instead of bending ones, and shortens towards a geodesic
+   * as with SmoothProject(): with every control point a corner the result is a chain of geodesic
+   * strands. Pure bending would not give it: on a curved surface a geodesic still bends in space.
+   * See CurveTerms() for the exact rule. The tension and bending blocks share no free vertex, so
+   * the one solve below handles both.
    *
    * Each iteration takes an implicit step, x = argmin 1/(2 tau) |x - p|^2 + E(x) with the control
    * points held, i.e. (I + tau D^T D) x = p on the free rows (one sparse solve), moves every free
@@ -1328,10 +1386,12 @@ public:
    *
    * @param poly the curve: an edge mesh lying near the base mesh, made compact
    * @param iterNum the number of iterations
+   * @param cornerBit a vertex user bit (VertexType::NewBitFlag()) marking the control points that
+   * are corners, or 0 (the default) for none: every control point with two edges is then smooth
    * @throws vcg::MissingPreconditionException as MoveAndProject(), or when the sparse system
    * cannot be factored
    */
-  void SmoothProjectBending(MeshType &poly, int iterNum)
+  void SmoothProjectBending(MeshType &poly, int iterNum, int cornerBit = 0)
   {
     typedef Eigen::Matrix<ScalarType, Eigen::Dynamic, 3> MatrixX3;
     typedef Eigen::Triplet<ScalarType> Triplet;
@@ -1349,7 +1409,7 @@ public:
       RefineCurveByLength(poly, par.maxSimpEdgeLen);
       RefineCurveByDistance(poly);
       CollapseNullEdges(poly);
-      const std::vector<std::array<int, 2>> nbr = BendingNeighbours(poly);
+      const std::vector<CurveTerm> terms = CurveTerms(poly, cornerBit);
       const size_t n = poly.vert.size();
       std::vector<CoordType> p(n);
       std::vector<int> freeIndex(n, -1);
@@ -1358,19 +1418,15 @@ public:
         p[i] = poly.vert[i].P();
         if (!poly.vert[i].IsS()) freeIndex[i] = freeCnt++;
       }
-      // K = D^T D: each bending term (1, -2, 1) on (a, i, b) adds its outer product.
+      // K = sum of each term's outer product w w^T (for bending terms, D^T D).
       std::vector<Triplet> K;
-      for (size_t i = 0; i < n; ++i)
-        if (nbr[i][0] >= 0) {
-          const int idx[3] = { nbr[i][0], int(i), nbr[i][1] };
-          const ScalarType w[3] = { 1, -2, 1 };
-          for (int u = 0; u < 3; ++u)
-            for (int v = 0; v < 3; ++v)
-              K.emplace_back(idx[u], idx[v], w[u] * w[v]);
-        }
+      for (const CurveTerm &t : terms)
+        for (int u = 0; u < t.n; ++u)
+          for (int v = 0; v < t.n; ++v)
+            K.emplace_back(t.idx[u], t.idx[v], t.w[u] * t.w[v]);
       if (K.empty() || freeCnt == 0)
         return;
-      const ScalarType energy = BendingEnergy(p, nbr);
+      const ScalarType energy = CurveEnergy(p, terms);
       bool accepted = false;
       for (int attempt = 0; attempt < 30 && !accepted; ++attempt)
       {
@@ -1403,7 +1459,7 @@ public:
           if (delta.Norm() > par.maxMoveDelta) delta *= par.maxMoveDelta / delta.Norm();
           face[i] = GetClosestFacePoint(p[i] + delta, q[i]);
         }
-        if (BendingEnergy(q, nbr) <= energy) {
+        if (CurveEnergy(q, terms) <= energy) {
           for (size_t i = 0; i < n; ++i)
             if (face[i]) { poly.vert[i].P() = q[i]; poly.vert[i].N() = face[i]->N(); }
           accepted = true;
@@ -1413,7 +1469,7 @@ public:
           tau /= 2;
       }
       if (!accepted) {
-        Log("SmoothProjectBending: converged after %i iterations, bending energy %g", k, double(energy));
+        Log("SmoothProjectBending: converged after %i iterations, energy %g", k, double(energy));
         return;
       }
       for (VertexType &v : poly.vert)  // a control point is only projected
