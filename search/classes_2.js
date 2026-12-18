@@ -24,5 +24,6 @@ var searchData=
   ['curvaturedirbasetype_3c_20double_20_3e_21',['CurvatureDirBaseType&lt; double &gt;',['../structvcg_1_1face_1_1CurvatureDirBaseType.html',1,'vcg::face']]],
   ['curvaturedirbasetype_3c_20float_20_3e_22',['CurvatureDirBaseType&lt; float &gt;',['../structvcg_1_1face_1_1CurvatureDirBaseType.html',1,'vcg::face']]],
   ['curvaturedird_23',['CurvatureDird',['../classvcg_1_1face_1_1CurvatureDird.html',1,'vcg::face::CurvatureDird&lt; T &gt;'],['../classvcg_1_1vertex_1_1CurvatureDird.html',1,'vcg::vertex::CurvatureDird&lt; T &gt;']]],
-  ['curvaturedirf_24',['CurvatureDirf',['../classvcg_1_1face_1_1CurvatureDirf.html',1,'vcg::face::CurvatureDirf&lt; T &gt;'],['../classvcg_1_1vertex_1_1CurvatureDirf.html',1,'vcg::vertex::CurvatureDirf&lt; T &gt;']]]
+  ['curvaturedirf_24',['CurvatureDirf',['../classvcg_1_1face_1_1CurvatureDirf.html',1,'vcg::face::CurvatureDirf&lt; T &gt;'],['../classvcg_1_1vertex_1_1CurvatureDirf.html',1,'vcg::vertex::CurvatureDirf&lt; T &gt;']]],
+  ['curveterm_25',['CurveTerm',['../structvcg_1_1tri_1_1CoM_1_1CurveTerm.html',1,'vcg::tri::CoM']]]
 ];

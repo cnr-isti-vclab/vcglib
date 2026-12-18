@@ -72,6 +72,9 @@ var searchData=
   ['curvaturedirbasetype_3c_20float_20_3e_69',['CurvatureDirBaseType&lt; float &gt;',['../structvcg_1_1face_1_1CurvatureDirBaseType.html',1,'vcg::face']]],
   ['curvaturedird_70',['CurvatureDird',['../classvcg_1_1face_1_1CurvatureDird.html',1,'vcg::face::CurvatureDird&lt; T &gt;'],['../classvcg_1_1vertex_1_1CurvatureDird.html',1,'vcg::vertex::CurvatureDird&lt; T &gt;']]],
   ['curvaturedirf_71',['CurvatureDirf',['../classvcg_1_1face_1_1CurvatureDirf.html',1,'vcg::face::CurvatureDirf&lt; T &gt;'],['../classvcg_1_1vertex_1_1CurvatureDirf.html',1,'vcg::vertex::CurvatureDirf&lt; T &gt;']]],
-  ['cv0_72',['cV0',['../classvcg_1_1face_1_1VertexRef.html#a9c8f15c15ab46286062885ff16828a33',1,'vcg::face::VertexRef']]],
-  ['cylinder_73',['Cylinder',['../namespacevcg_1_1tri.html#ac41100fcf42fa94a0867119630720a33',1,'vcg::tri']]]
+  ['curveenergy_72',['CurveEnergy',['../classvcg_1_1tri_1_1CoM.html#ad7ffd4c5434474bf7023897391410ac7',1,'vcg::tri::CoM']]],
+  ['curveterm_73',['CurveTerm',['../structvcg_1_1tri_1_1CoM_1_1CurveTerm.html',1,'vcg::tri::CoM']]],
+  ['curveterms_74',['CurveTerms',['../classvcg_1_1tri_1_1CoM.html#a4510d970ac41e6a7e8a67eae38f92a9a',1,'vcg::tri::CoM']]],
+  ['cv0_75',['cV0',['../classvcg_1_1face_1_1VertexRef.html#a9c8f15c15ab46286062885ff16828a33',1,'vcg::face::VertexRef']]],
+  ['cylinder_76',['Cylinder',['../namespacevcg_1_1tri.html#ac41100fcf42fa94a0867119630720a33',1,'vcg::tri']]]
 ];

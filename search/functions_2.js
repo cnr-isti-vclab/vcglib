@@ -25,7 +25,7 @@ var searchData=
   ['compacttetravector_22',['CompactTetraVector',['../classvcg_1_1tri_1_1Allocator.html#a8a6a0c21ba1234401aa14924598d9b74',1,'vcg::tri::Allocator::CompactTetraVector(MeshType &amp;m)'],['../classvcg_1_1tri_1_1Allocator.html#a92f2b8fe8c639bc059e6e97ac361801a',1,'vcg::tri::Allocator::CompactTetraVector(MeshType &amp;m, PointerUpdater&lt; TetraPointer &gt; &amp;pu)']]],
   ['compactvertexvector_23',['CompactVertexVector',['../classvcg_1_1tri_1_1Allocator.html#adc387bfb80d09f8e03cef553e1474834',1,'vcg::tri::Allocator::CompactVertexVector(MeshType &amp;m)'],['../classvcg_1_1tri_1_1Allocator.html#a5547bed2b775b61dd5a5de029a6388c0',1,'vcg::tri::Allocator::CompactVertexVector(MeshType &amp;m, PointerUpdater&lt; VertexPointer &gt; &amp;pu)']]],
   ['complexsize_24',['ComplexSize',['../namespacevcg_1_1face.html#a05cd938d9178eadfcb192929176f40df',1,'vcg::face']]],
-  ['compute_25',['Compute',['../classvcg_1_1tri_1_1Geodesic.html#a098af145a58cabc9e6fab3e9fd392e82',1,'vcg::tri::Geodesic::Compute()'],['../classvcg_1_1tri_1_1Inertia.html#a77f08243eda852d9827cf9001d6ec18d',1,'vcg::tri::Inertia::Compute()'],['../classvcg_1_1tri_1_1ReebGraph.html#a5bac3ae1d27451aba4ddabef54bcda6a',1,'vcg::tri::ReebGraph::Compute()'],['../classvcg_1_1tri_1_1HandleTunnelLoops.html#a65df13da4ced9d937f44421c396ec85c',1,'vcg::tri::HandleTunnelLoops::Compute()']]],
+  ['compute_25',['Compute',['../classvcg_1_1tri_1_1ReebGraph.html#a5bac3ae1d27451aba4ddabef54bcda6a',1,'vcg::tri::ReebGraph::Compute()'],['../classvcg_1_1tri_1_1Geodesic.html#a098af145a58cabc9e6fab3e9fd392e82',1,'vcg::tri::Geodesic::Compute()'],['../classvcg_1_1tri_1_1HandleTunnelLoops.html#a65df13da4ced9d937f44421c396ec85c',1,'vcg::tri::HandleTunnelLoops::Compute()'],['../classvcg_1_1tri_1_1Inertia.html#a77f08243eda852d9827cf9001d6ec18d',1,'vcg::tri::Inertia::Compute()']]],
   ['computepoissondiskradius_26',['ComputePoissonDiskRadius',['../classvcg_1_1tri_1_1SurfaceSampling.html#a781c0dfbc6de66ef0ae42ba99cdbc214',1,'vcg::tri::SurfaceSampling']]],
   ['cone_27',['Cone',['../namespacevcg_1_1tri.html#a33738011fea4d952fc1f9163724caca3',1,'vcg::tri']]],
   ['connectcrossings_28',['ConnectCrossings',['../classvcg_1_1tri_1_1CoM.html#adaad1b68f68a35e2c6bbe9d53f7d04c9',1,'vcg::tri::CoM']]],
@@ -43,6 +43,8 @@ var searchData=
   ['countsharedvertex_40',['CountSharedVertex',['../namespacevcg_1_1face.html#a2c8197481e4e2edaf12098ee2a0e0505',1,'vcg::face']]],
   ['covariance_41',['Covariance',['../classvcg_1_1tri_1_1Inertia.html#a7c586c29444536302a0854ec47a5b1ac',1,'vcg::tri::Inertia']]],
   ['cp_42',['cP',['../classvcg_1_1vertex_1_1Coord.html#a680ce33e0787f45ad26b6585c1d08461',1,'vcg::vertex::Coord']]],
-  ['cv0_43',['cV0',['../classvcg_1_1face_1_1VertexRef.html#a9c8f15c15ab46286062885ff16828a33',1,'vcg::face::VertexRef']]],
-  ['cylinder_44',['Cylinder',['../namespacevcg_1_1tri.html#ac41100fcf42fa94a0867119630720a33',1,'vcg::tri']]]
+  ['curveenergy_43',['CurveEnergy',['../classvcg_1_1tri_1_1CoM.html#ad7ffd4c5434474bf7023897391410ac7',1,'vcg::tri::CoM']]],
+  ['curveterms_44',['CurveTerms',['../classvcg_1_1tri_1_1CoM.html#a4510d970ac41e6a7e8a67eae38f92a9a',1,'vcg::tri::CoM']]],
+  ['cv0_45',['cV0',['../classvcg_1_1face_1_1VertexRef.html#a9c8f15c15ab46286062885ff16828a33',1,'vcg::face::VertexRef']]],
+  ['cylinder_46',['Cylinder',['../namespacevcg_1_1tri.html#ac41100fcf42fa94a0867119630720a33',1,'vcg::tri']]]
 ];

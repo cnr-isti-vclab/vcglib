@@ -15,7 +15,7 @@ var searchData=
   ['simplifynulledges_12',['SimplifyNullEdges',['../classvcg_1_1tri_1_1CoM.html#a2bb3e26757aafcacae5128625497375e',1,'vcg::tri::CoM']]],
   ['singlet_5fremove_5fquad_13',['singlet_remove_quad',['../classvcg_1_1tri_1_1HalfEdgeTopology.html#a4376ae70cec2fc210f728385c235bc1f',1,'vcg::tri::HalfEdgeTopology']]],
   ['smoothproject_14',['SmoothProject',['../classvcg_1_1tri_1_1CoM.html#adcc8c5312c3322df5db819792c53a05b',1,'vcg::tri::CoM']]],
-  ['smoothprojectbending_15',['SmoothProjectBending',['../classvcg_1_1tri_1_1CoM.html#ab6e55e2be95fe163a3192ecda584a17d',1,'vcg::tri::CoM']]],
+  ['smoothprojectbending_15',['SmoothProjectBending',['../classvcg_1_1tri_1_1CoM.html#a78564b12440caa962e48ffd3fc52b907',1,'vcg::tri::CoM']]],
   ['snappolyline_16',['SnapPolyline',['../classvcg_1_1tri_1_1CoM.html#a70723c2c17aa37373598b7bb6877d87c',1,'vcg::tri::CoM']]],
   ['sparsefacegrid_17',['SparseFaceGrid',['../namespacevcg_1_1tri.html#ad3151af8cfc6eeffb234a994738fd98b',1,'vcg::tri']]],
   ['sphere_18',['Sphere',['../namespacevcg_1_1tri.html#abbb700793ca42358a931e32a21f03b37',1,'vcg::tri::Sphere(MeshType &amp;in, const int subdiv=3)'],['../namespacevcg_1_1tri.html#a38fa3ed69c2aed56d5525aea88caed9c',1,'vcg::tri::Sphere(MeshType &amp;m, const typename MeshType::CoordType &amp;position, typename MeshType::ScalarType radius=0, const int subdiv=3)']]],

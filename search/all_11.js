@@ -21,7 +21,7 @@ var searchData=
   ['simplifynulledges_18',['SimplifyNullEdges',['../classvcg_1_1tri_1_1CoM.html#a2bb3e26757aafcacae5128625497375e',1,'vcg::tri::CoM']]],
   ['singlet_5fremove_5fquad_19',['singlet_remove_quad',['../classvcg_1_1tri_1_1HalfEdgeTopology.html#a4376ae70cec2fc210f728385c235bc1f',1,'vcg::tri::HalfEdgeTopology']]],
   ['smoothproject_20',['SmoothProject',['../classvcg_1_1tri_1_1CoM.html#adcc8c5312c3322df5db819792c53a05b',1,'vcg::tri::CoM']]],
-  ['smoothprojectbending_21',['SmoothProjectBending',['../classvcg_1_1tri_1_1CoM.html#ab6e55e2be95fe163a3192ecda584a17d',1,'vcg::tri::CoM']]],
+  ['smoothprojectbending_21',['SmoothProjectBending',['../classvcg_1_1tri_1_1CoM.html#a78564b12440caa962e48ffd3fc52b907',1,'vcg::tri::CoM']]],
   ['snappolyline_22',['SnapPolyline',['../classvcg_1_1tri_1_1CoM.html#a70723c2c17aa37373598b7bb6877d87c',1,'vcg::tri::CoM']]],
   ['sortedpair_23',['SortedPair',['../classvcg_1_1tri_1_1Clean_1_1SortedPair.html',1,'vcg::tri::Clean']]],
   ['sortedtriple_24',['SortedTriple',['../classvcg_1_1tri_1_1Clean_1_1SortedTriple.html',1,'vcg::tri::Clean']]],
