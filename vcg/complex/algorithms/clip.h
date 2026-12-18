@@ -324,14 +324,16 @@ bool ClipMeshWithUVLine(TriMeshType &m,
 
   All the loops on the plane are tessellated together under the even-odd rule, so
   concentric outlines -- a torus sliced through the plane of its central circle -- cap as a
-  ring, and disjoint ones cap separately. When that fails, each outer outline is tried alone
+  ring, and disjoint ones cap separately. An outline pinched where it touches itself (the
+  surface meets the plane tangentially at a vertex) goes in as simple loops touching at that
+  vertex. When that fails, each outer outline is tried alone
   with the holes inside it, outer and hole told apart by how the mesh winds them: one bad
   loop then does not cost the others their caps, and two shells of the mesh that pass
   through each other, whose outlines cross, get a cap each. What the planar tessellator
   still cannot take is ear-cut on the mesh boundary instead: a single loop it rejects,
-  typically one that crosses itself because the surface it came from does, and an outline
-  pinched where it touches itself. Ear cutting always closes such a hole, but where the
-  outline crosses itself it cannot avoid folding a few triangles over others. It needs
+  typically one that crosses itself because the surface it came from does, and, on that
+  fallback only, a pinched outline. Ear cutting always closes such a hole, but where the
+  outline crosses itself or touches itself it cannot avoid folding triangles over others. It needs
   per-vertex and per-face normals; without them those holes are left open.
 
   Also left open: an outline that is not closed on the plane (it runs into a hole the mesh
@@ -414,14 +416,55 @@ int CapPlanarBoundary(
 
   // Connected components of that graph. One whose every vertex has two edges is a simple
   // loop, the planar tessellator's input. One whose every vertex has an even number of them
-  // is still a closed outline, pinched where it touches itself; it is ear-cut. Any other is
-  // not closed on the plane at all -- it runs into a hole the mesh already had, or breaks
-  // where the plane met a non-manifold edge it could not split -- and is left open, since
-  // filling it would fill whatever it runs into as well.
+  // is still a closed outline, pinched where it touches itself (the surface meets the plane
+  // tangentially at a vertex, or two parts of it touch there): it is split into simple
+  // cycles, which the tessellator takes as loops touching at that vertex. Any other is not
+  // closed on the plane at all -- it runs into a hole the mesh already had, or breaks where
+  // the plane met a non-manifold edge it could not split -- and is left open, since filling
+  // it would fill whatever it runs into as well.
   std::vector<int> component(edges.size(), -1);
   std::vector< std::vector<VertexPointer> > loops;     // simple loops, in order
-  std::vector<size_t> loopSeed;                        // an edge of each loop
+  std::vector<size_t> loopSeed;                        // an edge of each loop: its component
+  std::vector<bool> loopPinched;                       // a cycle of a pinched component
   std::vector<bool> earCut(edges.size(), false);       // by component: ear-cut it
+  std::vector<bool> usedEdge(edges.size(), false);     // splitting pinched components
+  // Split the pinched component of 'seed' into simple cycles, walking each edge from a to b
+  // where it can, so that cycles keep the way the mesh winds them. A walk that comes back
+  // to a vertex already on its path closes the cycle from there. The even-odd fill the
+  // tessellator uses depends only on the set of edges, so how the cycles are paired at a
+  // pinch does not change the cap. Two-edge cycles (an edge and its reverse) cancel out.
+  const auto splitPinched = [&](const std::vector<size_t> &members, size_t seed) {
+    std::vector<VertexPointer> path;
+    std::unordered_map<VertexPointer, size_t> onPath;
+    for (size_t first : members) {
+      if (usedEdge[first]) continue;
+      path.clear();
+      onPath.clear();
+      VertexPointer at = edges[first].a;
+      for (;;) {
+        const auto it = onPath.find(at);
+        if (it != onPath.end()) {
+          const size_t i = it->second;
+          if (path.size() - i >= 3) {
+            loops.push_back(std::vector<VertexPointer>(path.begin() + i, path.end()));
+            loopSeed.push_back(seed);
+            loopPinched.push_back(true);
+          }
+          for (size_t k = i + 1; k < path.size(); ++k) onPath.erase(path[k]);
+          path.resize(i + 1);
+        } else {
+          onPath[at] = path.size();
+          path.push_back(at);
+        }
+        size_t next = edges.size();
+        for (size_t e : incident[at])
+          if (!usedEdge[e] && (next == edges.size() || edges[e].a == at)) next = e;
+        if (next == edges.size()) break;
+        usedEdge[next] = true;
+        at = (edges[next].a == at) ? edges[next].b : edges[next].a;
+      }
+    }
+  };
   for (size_t seed = 0; seed < edges.size(); ++seed) {
     if (component[seed] >= 0) continue;
     std::vector<size_t> members(1, seed);
@@ -438,7 +481,7 @@ int CapPlanarBoundary(
       }
     }
     if (members.size() < 3 || !closed) { ++rep.notClosed; continue; }
-    if (!simple) { earCut[seed] = true; continue; }
+    if (!simple) { splitPinched(members, seed); continue; }
     // Every vertex has two edges, so following the one we did not arrive by closes the loop.
     std::vector<VertexPointer> loop;
     size_t along = seed;
@@ -451,6 +494,7 @@ int CapPlanarBoundary(
     } while (at != edges[seed].a && loop.size() <= members.size());
     loops.push_back(loop);
     loopSeed.push_back(seed);
+    loopPinched.push_back(false);
   }
 
   // Projected into the plane's own frame: the 3D entry point re-derives the plane and then
@@ -517,14 +561,19 @@ int CapPlanarBoundary(
     // other, so nesting cannot say which is which, but on a consistently oriented mesh an
     // outer outline always winds against a hole's. The largest outline is outer, and says
     // which way that is.
+    // A pinched outline is ear-cut whole, as one component: its cycles are not outlines the
+    // mesh winds on their own, so the outer and hole test below cannot place them.
+    for (size_t i = 0; i < loops.size(); ++i)
+      if (loopPinched[i]) earCut[loopSeed[i]] = true;
     const CoordType c = m.bbox.Center();
     std::vector<ScalarType> winding(edges.size(), ScalarType(0));    // by component
     for (size_t e = 0; e < edges.size(); ++e)
       winding[size_t(component[e])] += ((edges[e].b->cP() - c) ^ (edges[e].a->cP() - c)) * n;
     const auto area = [&](size_t i) { return winding[loopSeed[i]]; };
-    size_t largest = 0;
-    for (size_t i = 1; i < loops.size(); ++i)
-      if (math::Abs(area(i)) > math::Abs(area(largest))) largest = i;
+    size_t largest = loops.size();
+    for (size_t i = 0; i < loops.size(); ++i)
+      if (!loopPinched[i] && (largest == loops.size() || math::Abs(area(i)) > math::Abs(area(largest))))
+        largest = i;
     const auto inside = [&](const Point2<ScalarType> &p, const std::vector<Point2<ScalarType> > &cc) {
       bool in = false;
       for (size_t k = 0, l = cc.size() - 1; k < cc.size(); l = k++)
@@ -535,7 +584,7 @@ int CapPlanarBoundary(
     };
     std::vector<size_t> outer, hole;
     for (size_t i = 0; i < loops.size(); ++i)
-      ((area(i) > 0) == (area(largest) > 0) ? outer : hole).push_back(i);
+      if (!loopPinched[i]) ((area(i) > 0) == (area(largest) > 0) ? outer : hole).push_back(i);
     std::vector< std::vector<size_t> > holesOf(loops.size());
     for (size_t h : hole) {
       // A hole belongs to the smallest outer outline around it; one with none around it is
