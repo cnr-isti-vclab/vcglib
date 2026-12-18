@@ -24,12 +24,15 @@
 #ifndef VCG_RIGID_UNFOLDING_H
 #define VCG_RIGID_UNFOLDING_H
 
+#include <algorithm>
+#include <cmath>
 #include <numeric>
 #include <stdexcept>
 #include <vector>
 
 #include <vcg/complex/algorithms/mesh_assert.h>
 #include <vcg/complex/algorithms/update/flag.h>
+#include <vcg/math/random_generator.h>
 #include <vcg/space/triangle2.h>
 
 namespace vcg {
@@ -40,8 +43,9 @@ namespace tri {
 
   An unfolding lays every face flat with its true shape, hinged to a neighbor across an edge that
   is not cut: the hinges form a forest, one tree per piece, and the layout is an isometric
-  parametrization (a paper net). Choosing the cuts is the hard part, and is left to the caller
-  (a search, or a person picking edges); this class does the two mesh-side steps around it:
+  parametrization (a paper net). Choosing the cuts is the hard part: SelectShortestCutTree() gives
+  a short cut set that often works, and otherwise it is left to the caller (a search, or a person
+  picking edges). Around the choice, this class does the two mesh-side steps:
   - UnfoldAlongSelectedFaceEdges() lays the faces out along given cuts, and counts the cuts that
     must be added to them;
   - WeldAndSelectCuts() makes the corners that meet across a fold exactly equal and writes the
@@ -194,6 +198,122 @@ public:
             if (!m.face[c / 3].IsD())
                 tris[c / 3].P(int(c % 3)) = corner(find(c));
         return cuts;
+    }
+
+    /// Selects (FaceEdgeS, both sides) a short set of cuts that lets `m` unfold, replacing the
+    /// selection, and returns how many edges it selected.
+    ///
+    /// A surface lies flat around a vertex only if a cut reaches it, unless the vertex is flat
+    /// itself (its angles add up to 2 pi within `flatAngle`, in radians); a closed surface of
+    /// genus 0 cut along a tree that reaches every curved vertex unfolds into one piece. The tree
+    /// is the minimum spanning tree of the vertices by edge length, the mesh border counting as one
+    /// vertex already in the tree, with the branches that end at a flat vertex trimmed off: an
+    /// approximation of the shortest such tree (a Steiner tree, which is NP-hard). On a capped
+    /// cylinder it cuts the two rims but one edge each and one edge down the side, the familiar
+    /// rectangle with two discs. It ignores overlaps, so the result may overlap where a longer cut
+    /// would not; for a surface with handles UnfoldAlongSelectedFaceEdges() adds the cuts the tree
+    /// cannot provide. Needs FF adjacency and manifold edges.
+    ///
+    /// `randomness`, in [0, 1], blends the shortest tree with a random one, to get a different net
+    /// when the shortest one overlaps: each edge of the spanning tree is drawn at random, by `seed`,
+    /// among about the shortest `randomness` fraction of the edges left, instead of being the
+    /// shortest. 0 is the minimum spanning tree, 0.01 draws among the shortest 1%, 1 among all of
+    /// them (a random spanning tree). The flat branches are trimmed in every case.
+    static int SelectShortestCutTree(MeshType &m, double flatAngle, double randomness = 0,
+                                     unsigned int seed = 0)
+    {
+        MeshAssert<MeshType>::FFAdjacencyIsInitialized(m);
+        MeshAssert<MeshType>::FFTwoManifoldEdge(m);
+        const size_t vn = m.vert.size();
+        std::vector<double> angleSum(vn, 0.0);
+        std::vector<bool> border(vn, false);
+        struct Edge { double length; size_t a, b; FaceType *f; int i; };
+        std::vector<Edge> edges;
+        for (FaceType &f : m.face) {
+            if (f.IsD())
+                continue;
+            for (int i = 0; i < 3; ++i) {
+                const size_t a = Index(m, f.cV(i)), b = Index(m, f.cV((i + 1) % 3));
+                angleSum[a] += Angle(Point3d::Construct(f.cP((i + 1) % 3) - f.cP(i)),
+                                     Point3d::Construct(f.cP((i + 2) % 3) - f.cP(i)));
+                if (face::IsBorder(f, i))
+                    border[a] = border[b] = true;
+                else if (&f < f.cFFp(i))
+                    edges.push_back({Distance(Point3d::Construct(f.cP(i)), Point3d::Construct(f.cP((i + 1) % 3))),
+                                     a, b, &f, i});
+            }
+        }
+        std::vector<bool> terminal(vn);
+        for (size_t v = 0; v < vn; ++v)
+            terminal[v] = border[v] || std::abs(2 * M_PI - angleSum[v]) > flatAngle;
+
+        // Kruskal, with every border vertex in one set from the start, each edge drawn among the
+        // first `window` of those left. Swapping the drawn edge in place keeps the others within
+        // the next window, which shrinks by at most one, so the order is only locally disturbed.
+        std::vector<size_t> set(vn);
+        std::iota(set.begin(), set.end(), size_t(0));
+        const auto find = [&set](size_t c) {
+            while (set[c] != c)
+                c = set[c] = set[set[c]];
+            return c;
+        };
+        const auto firstBorder = std::find(border.begin(), border.end(), true);
+        for (size_t v = 0; v < vn; ++v)
+            if (border[v])
+                set[v] = size_t(firstBorder - border.begin());
+        std::sort(edges.begin(), edges.end(), [](const Edge &x, const Edge &y) { return x.length < y.length; });
+        std::vector<Edge> tree;
+        std::vector<std::vector<size_t>> incident(vn);
+        math::MarsenneTwisterRNG rng;
+        rng.initialize(seed);
+        for (size_t first = 0; first < edges.size(); ++first) {
+            const double left = double(edges.size() - first);
+            const size_t window = std::max<size_t>(1, size_t(std::ceil(std::clamp(randomness, 0.0, 1.0) * left)));
+            if (window > 1)
+                std::swap(edges[first], edges[first + rng.generate(unsigned(window))]);
+            const Edge &e = edges[first];
+            if (find(e.a) == find(e.b))
+                continue;
+            set[find(e.a)] = find(e.b);
+            incident[e.a].push_back(tree.size());
+            incident[e.b].push_back(tree.size());
+            tree.push_back(e);
+        }
+
+        // Trim the branches that end at a flat vertex, leaf by leaf.
+        std::vector<bool> kept(tree.size(), true);
+        std::vector<int> degree(vn);
+        std::vector<size_t> leaves;
+        for (size_t v = 0; v < vn; ++v) {
+            degree[v] = int(incident[v].size());
+            if (degree[v] == 1 && !terminal[v])
+                leaves.push_back(v);
+        }
+        while (!leaves.empty()) {
+            const size_t v = leaves.back();
+            leaves.pop_back();
+            for (const size_t k : incident[v]) {
+                if (!kept[k])
+                    continue;
+                kept[k] = false;
+                const size_t other = tree[k].a == v ? tree[k].b : tree[k].a;
+                --degree[v];
+                if (--degree[other] == 1 && !terminal[other])
+                    leaves.push_back(other);
+            }
+        }
+
+        UpdateFlags<MeshType>::FaceClearFaceEdgeS(m);
+        int selected = 0;
+        for (size_t k = 0; k < tree.size(); ++k) {
+            if (!kept[k])
+                continue;
+            FaceType &f = *tree[k].f;
+            f.SetFaceEdgeS(tree[k].i);
+            f.FFp(tree[k].i)->SetFaceEdgeS(f.FFi(tree[k].i));
+            ++selected;
+        }
+        return selected;
     }
 
 private:
