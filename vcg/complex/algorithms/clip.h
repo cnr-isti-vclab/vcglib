@@ -24,6 +24,7 @@
 #ifndef __VCGLIB_TRI_CLIP
 #define __VCGLIB_TRI_CLIP
 #include <algorithm>
+#include <array>
 #include <map>
 #include <unordered_map>
 #include <vector>
@@ -326,7 +327,9 @@ bool ClipMeshWithUVLine(TriMeshType &m,
   concentric outlines -- a torus sliced through the plane of its central circle -- cap as a
   ring, and disjoint ones cap separately. An outline pinched where it touches itself (the
   surface meets the plane tangentially at a vertex) goes in as simple loops touching at that
-  vertex. When that fails, each outer outline is tried alone
+  vertex. A zero-length outline edge, between distinct vertices at one point (marching cubes
+  leaves them where the surface passes through a grid node), is closed by a zero-area
+  triangle, and the outline goes in without it. When that fails, each outer outline is tried alone
   with the holes inside it, outer and hole told apart by how the mesh winds them: one bad
   loop then does not cost the others their caps, and two shells of the mesh that pass
   through each other, whose outlines cross, get a cap each. What the planar tessellator
@@ -507,15 +510,62 @@ int CapPlanarBoundary(
     for (VertexPointer p : loops[i])
       contours[i].push_back(Point2<ScalarType>(u * p->cP(), v * p->cP()));
 
+  // Distinct vertices one after the other at one point of the plane: a zero-length edge of
+  // the outline. Marching cubes leaves them, with zero-area faces, where the surface passes
+  // exactly through a grid node (an isosurface of Perlin noise at 0 does at every lattice
+  // point). Two distinct vertices at one point otherwise read as two shells meeting, and the
+  // outline would be refused. So the second vertex is taken out of the loop the tessellator
+  // sees, and a zero-area triangle closes the gap on the mesh side: it has the zero-length
+  // edge, the edge after it, and the edge from the first vertex to the next one, which the
+  // cap then uses. It is wound against the mesh's faces on those edges, as a cap face is.
+  std::vector< std::vector< std::array<VertexPointer, 3> > > sliversOf(loops.size());
+  const auto meshDirected = [&](VertexPointer a, VertexPointer b) {
+    for (size_t e : incident[a]) if (edges[e].a == a && edges[e].b == b) return true;
+    return false;
+  };
+  for (size_t i = 0; i < loops.size(); ++i) {
+    std::vector<VertexPointer> &loop = loops[i];
+    std::vector<Point2<ScalarType> > &c = contours[i];
+    const size_t L = loop.size();
+    bool any = false;
+    for (size_t k = 0; k < L && !any; ++k) any = loop[k] != loop[(k + 1) % L] && c[k] == c[(k + 1) % L];
+    if (!any) continue;
+    size_t start = 0;   // a vertex not at its predecessor's point, so that runs do not wrap
+    while (start < L && c[(start + L - 1) % L] == c[start]) ++start;
+    if (start == L) continue;   // every vertex at one point: no area, refused below
+    std::rotate(loop.begin(), loop.begin() + start, loop.end());
+    std::rotate(c.begin(), c.begin() + start, c.end());
+    const bool along = meshDirected(loop[0], loop[1]);   // the loop runs as the mesh's edges do
+    std::vector<VertexPointer> keptV;
+    std::vector<Point2<ScalarType> > keptC;
+    std::vector< std::array<VertexPointer, 3> > slivers;
+    for (size_t k = 0; k < L; ++k) {
+      if (!keptV.empty() && c[k] == keptC.back()) {
+        const VertexPointer p = keptV.back(), x = loop[k], next = loop[(k + 1) % L];
+        slivers.push_back(along ? std::array<VertexPointer, 3>{{x, p, next}}
+                                : std::array<VertexPointer, 3>{{p, x, next}});
+        continue;
+      }
+      keptV.push_back(loop[k]);
+      keptC.push_back(c[k]);
+    }
+    if (keptV.size() < 3) continue;   // nothing left to cap: refused below
+    loop.swap(keptV);
+    c.swap(keptC);
+    sliversOf[i].swap(slivers);
+  }
+
   std::vector<int> planar;              // triangle corners, indices into planarPoints
   std::vector<VertexPointer> planarPoints;   // null for points the refinement adds, until made
   struct Added { size_t at; SteinerPoint how; Point2d p; };   // indices in 'how' into planarPoints
   std::vector<Added> added;
+  std::vector< std::array<VertexPointer, 3> > slivers;   // of the loops capped by the tessellator
   int planarLoops = 0;
   const auto tessellate = [&](const std::vector<size_t> &group) {
     std::vector< std::vector<Point2<ScalarType> > > part;
     for (size_t i : group) part.push_back(contours[i]);
-    // Distinct mesh vertices at one point of the plane are two shells meeting there, touching
+    // Distinct mesh vertices at one point of the plane, not one after the other on an outline
+    // (those were taken care of above), are two shells meeting there, touching
     // or passing through each other. The tessellator would merge them into one vertex, leaving
     // the other shell's outline unstitched, and fill by even-odd rather than shell by shell, so
     // such a group is refused and each outline is capped on its own below. Loops sharing one
@@ -544,6 +594,7 @@ int CapPlanarBoundary(
       planarPoints.push_back(nullptr);
     }
     for (int t : tri) planar.push_back(base + t);
+    for (size_t i : group) slivers.insert(slivers.end(), sliversOf[i].begin(), sliversOf[i].end());
     planarLoops += int(group.size());
     return true;
   };
@@ -675,6 +726,11 @@ int CapPlanarBoundary(
     // Around a pinch the filler needs fewer faces than it allocated, and deletes the rest.
     Allocator<TriMeshType>::CompactFaceVector(m);
   }
+
+  // The zero-area triangles over zero-length outline edges, before the added points: one
+  // that a boundary split lands on, along the edge it shares with the cap, is split with the
+  // mesh faces below, so no vertex is left hanging on it.
+  for (const std::array<VertexPointer, 3> &s : slivers) Allocator<TriMeshType>::AddFace(m, s[0], s[1], s[2]);
 
   if (!added.empty()) {
     // The added points become vertices, each from where it lies: interpolated along the
