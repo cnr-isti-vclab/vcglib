@@ -41,6 +41,7 @@
 #include<vcg/space/distance3.h>
 #include <wrap/callback.h>
 #include <vcg/space/planar_polygon_tessellation.h>
+#include <Eigen/Sparse>
 #include <array>
 #include <deque>
 #include <map>
@@ -713,14 +714,29 @@ public:
    * put the point on a vertex. The remaining coordinates are renormalized so they sum to
    * exactly 1. Setting either threshold to 0 disables snapping.
    *
+   * Renormalizing moves the point away from the vertex whose coordinate is zeroed, not
+   * perpendicularly onto the opposite edge: on a sliver that line is nearly parallel to the
+   * edge and the point slides along it far more than its distance from it (a point 0.0002
+   * from a 3-unit edge of a 1-degree sliver moved by 0.02, a visible kink in the curve). So
+   * the move is measured once the coordinates are chosen, and a snap that would exceed
+   * Param::maxSnapThr is not made: \a ip is then left unchanged and the result is false.
+   * (The rounding-level snap, RoundingSnap(), keeps the distance from the edge on purpose.)
+   *
    * \sa IsSnappedVertex, IsSnappedEdge
    */
   bool BarycentricSnap(CoordType &ip, const FaceType &f)
   {
-    return BarycentricSnap(ip, f, par.barycentricSnapThr, par.maxSnapThr);
+    const CoordType before = ip;
+    if (!BarycentricSnap(ip, f, par.barycentricSnapThr, par.maxSnapThr))
+      return false;
+    const CoordType move = f.cP(0) * (ip[0] - before[0]) + f.cP(1) * (ip[1] - before[1]) + f.cP(2) * (ip[2] - before[2]);
+    if (move.Norm() > par.maxSnapThr) { ip = before; return false; }
+    return true;
   }
 
-  /// BarycentricSnap() with explicit thresholds, e.g. rounding-level ones.
+  /// BarycentricSnap() with explicit thresholds, e.g. rounding-level ones. Each coordinate is
+  /// judged by the distance of the point from the opposite edge, which does not bound how far
+  /// renormalizing moves it on a sliver (see above).
   static bool BarycentricSnap(CoordType &ip, const FaceType &f, ScalarType barThr, ScalarType distThr)
   {
     // Setting coordinate i to 0 moves the point onto the opposite edge, by ip[i] times the
@@ -1207,10 +1223,207 @@ public:
     }
   }
 
+  /**
+   * @brief SmoothProject: each strand between control points shortens towards a geodesic.
+   *
+   * Explicit Laplacian smoothing (each free vertex moves smoothWeight of the way to the average of
+   * itself and its neighbours) followed by a projection blended by projectWeight, for iterNum
+   * iterations, resampling after each. See MoveAndProject().
+   */
   void SmoothProject(MeshType &poly, int iterNum, ScalarType smoothWeight, ScalarType projectWeight)
   {
     LaplacianFunctor lapFunct;
     MoveAndProject(poly, iterNum, smoothWeight, projectWeight, lapFunct);
+  }
+
+  /**
+   * @brief RefineCurveByLength: split every edge longer than maxLen at its midpoint, moved to the
+   * closest point of the base mesh, until none is longer.
+   *
+   * The new vertices are free (not selected) and take the normal of the face they land on.
+   * Leaves poly compact. Does nothing when maxLen is not positive.
+   * @throws vcg::MissingPreconditionException if a midpoint is farther than Param::gridBailout
+   * from the base mesh
+   */
+  void RefineCurveByLength(MeshType &poly, ScalarType maxLen)
+  {
+    for (bool split = maxLen > 0; split; )
+    {
+      split = false;
+      tri::Allocator<MeshType>::CompactEveryVector(poly);
+      const int startEdgeSize = poly.en;
+      for (int i = 0; i < startEdgeSize; ++i)
+        if (edge::Length(poly.edge[i]) > maxLen)
+        {
+          CoordType closestP;
+          FaceType *f = GetClosestFacePoint((poly.edge[i].P(0) + poly.edge[i].P(1)) / 2, closestP);
+          edge::VEEdgeSplit(poly, &poly.edge[i], closestP, f->N());
+          split = true;
+        }
+    }
+    tri::Allocator<MeshType>::CompactEveryVector(poly);
+  }
+
+  /**
+   * @brief BendingNeighbours: for each vertex of a compact polyline, its two neighbours.
+   *
+   * @return one entry per vertex: the indices of its two neighbours when it has exactly two
+   * edges, {-1, -1} for an end (one edge), a junction (three or more) or an isolated vertex.
+   * Only the vertices with two neighbours carry a bending term (BendingEnergy()).
+   */
+  static std::vector<std::array<int, 2>> BendingNeighbours(const MeshType &poly)
+  {
+    std::vector<std::array<int, 2>> nbr(poly.vert.size(), std::array<int, 2>{-1, -1});
+    std::vector<int> deg(poly.vert.size(), 0);
+    for (const EdgeType &e : poly.edge)
+      for (int j = 0; j < 2; ++j) {
+        const size_t vi = tri::Index(poly, e.cV(j));
+        if (deg[vi] < 2) nbr[vi][size_t(deg[vi])] = int(tri::Index(poly, e.cV(1 - j)));
+        ++deg[vi];
+      }
+    for (size_t i = 0; i < nbr.size(); ++i)
+      if (deg[i] != 2) nbr[i] = {-1, -1};
+    return nbr;
+  }
+
+  /**
+   * @brief BendingEnergy: half the sum of |p[a] - 2 p[i] + p[b]|^2 over the vertices i with two
+   * neighbours a, b (see BendingNeighbours()): the uniform second differences of the curve.
+   * It is zero on a uniformly sampled straight line; ends and junctions add nothing.
+   */
+  static ScalarType BendingEnergy(const std::vector<CoordType> &p, const std::vector<std::array<int, 2>> &nbr)
+  {
+    ScalarType e = 0;
+    for (size_t i = 0; i < p.size(); ++i)
+      if (nbr[i][0] >= 0)
+        e += (p[size_t(nbr[i][0])] - p[i] * 2 + p[size_t(nbr[i][1])]).SquaredNorm();
+    return e / 2;
+  }
+
+  /**
+   * @brief SmoothProjectBending: the curve becomes smooth through its control points.
+   *
+   * Minimises the bending energy E(p) = 1/2 |D p|^2, D the uniform second differences at every
+   * vertex with two neighbours, control points included, subject to the free vertices lying on
+   * the surface and the control points (selected vertices) staying where they are. Since the
+   * bending terms are centred on the control points too, the curve turns smoothly through them,
+   * like an interpolating spline, rather than making the corner that SmoothProject() leaves
+   * between two geodesic strands. Ends leave straight, and the branches at a junction may still
+   * meet at an angle, since no bending term is centred there.
+   *
+   * Each iteration takes an implicit step, x = argmin 1/(2 tau) |x - p|^2 + E(x) with the control
+   * points held, i.e. (I + tau D^T D) x = p on the free rows (one sparse solve), moves every free
+   * vertex at most Param::maxMoveDelta towards x and projects it onto the surface; all from the
+   * same old curve. The step is accepted if the energy did not rise after the projection, and tau
+   * doubles; otherwise tau halves and the step is retried. An explicit gradient step would need
+   * tau below 1/16, so a number of iterations growing as the fourth power of the vertex count;
+   * the implicit one converges in a few tens at any sampling.
+   *
+   * Since the bending is measured at the vertices, and a curve with few of them can only turn in a
+   * few large steps, every iteration first splits the edges longer than Param::maxSimpEdgeLen
+   * (RefineCurveByLength()) and those that stray from the surface (RefineCurveByDistance()); this
+   * also gives free vertices to a curve made of its control points alone. Unlike SmoothProject()
+   * it never merges vertices (see Simplify()), so the vertex count only grows. Stops early when no
+   * step lowers the energy, or when there is no free vertex with a bending term.
+   *
+   * @param poly the curve: an edge mesh lying near the base mesh, made compact
+   * @param iterNum the number of iterations
+   * @throws vcg::MissingPreconditionException as MoveAndProject(), or when the sparse system
+   * cannot be factored
+   */
+  void SmoothProjectBending(MeshType &poly, int iterNum)
+  {
+    typedef Eigen::Matrix<ScalarType, Eigen::Dynamic, 3> MatrixX3;
+    typedef Eigen::Triplet<ScalarType> Triplet;
+    tri::RequireCompactness(poly);
+    tri::UpdateTopology<MeshType>::VertexEdge(poly);
+    if (poly.en == 0 || base.fn == 0)
+      throw vcg::MissingPreconditionException("CoM: the curve and the base mesh must both be non-empty.");
+    ScalarType tau = 1;
+    for (int k = 0; k < iterNum; ++k)
+    {
+      Progress(100 * k / iterNum, "SmoothProjectBending iteration %i of %i, %i vertices", k + 1, iterNum, poly.vn);
+      // Resample by splitting only: Simplify() merges vertices wherever the chord stays near the
+      // surface, which a smooth curve does almost everywhere, and the splits that follow put back
+      // kinks at every iteration. The bending term already spreads the vertices evenly.
+      RefineCurveByLength(poly, par.maxSimpEdgeLen);
+      RefineCurveByDistance(poly);
+      CollapseNullEdges(poly);
+      const std::vector<std::array<int, 2>> nbr = BendingNeighbours(poly);
+      const size_t n = poly.vert.size();
+      std::vector<CoordType> p(n);
+      std::vector<int> freeIndex(n, -1);
+      int freeCnt = 0;
+      for (size_t i = 0; i < n; ++i) {
+        p[i] = poly.vert[i].P();
+        if (!poly.vert[i].IsS()) freeIndex[i] = freeCnt++;
+      }
+      // K = D^T D: each bending term (1, -2, 1) on (a, i, b) adds its outer product.
+      std::vector<Triplet> K;
+      for (size_t i = 0; i < n; ++i)
+        if (nbr[i][0] >= 0) {
+          const int idx[3] = { nbr[i][0], int(i), nbr[i][1] };
+          const ScalarType w[3] = { 1, -2, 1 };
+          for (int u = 0; u < 3; ++u)
+            for (int v = 0; v < 3; ++v)
+              K.emplace_back(idx[u], idx[v], w[u] * w[v]);
+        }
+      if (K.empty() || freeCnt == 0)
+        return;
+      const ScalarType energy = BendingEnergy(p, nbr);
+      bool accepted = false;
+      for (int attempt = 0; attempt < 30 && !accepted; ++attempt)
+      {
+        // (I + tau K) restricted to the free rows; a control point's column moves to the right side.
+        std::vector<Triplet> A;
+        MatrixX3 rhs(freeCnt, 3);
+        for (size_t i = 0; i < n; ++i)
+          if (freeIndex[i] >= 0) {
+            A.emplace_back(freeIndex[i], freeIndex[i], ScalarType(1));
+            for (int c = 0; c < 3; ++c) rhs(freeIndex[i], c) = p[i][c];
+          }
+        for (const Triplet &t : K) {
+          const int r = freeIndex[size_t(t.row())], c = freeIndex[size_t(t.col())];
+          if (r < 0) continue;
+          if (c >= 0) A.emplace_back(r, c, tau * t.value());
+          else for (int d = 0; d < 3; ++d) rhs(r, d) -= tau * t.value() * p[size_t(t.col())][d];
+        }
+        Eigen::SparseMatrix<ScalarType> M(freeCnt, freeCnt);
+        M.setFromTriplets(A.begin(), A.end());
+        Eigen::SimplicialLDLT<Eigen::SparseMatrix<ScalarType>> solver(M);
+        if (solver.info() != Eigen::Success)
+          throw vcg::MissingPreconditionException("CoM: the bending system could not be factored.");
+        const MatrixX3 x = solver.solve(rhs);
+
+        std::vector<CoordType> q = p;
+        std::vector<FaceType *> face(n, nullptr);
+        for (size_t i = 0; i < n; ++i) {
+          if (freeIndex[i] < 0) continue;
+          CoordType delta = CoordType(x(freeIndex[i], 0), x(freeIndex[i], 1), x(freeIndex[i], 2)) - p[i];
+          if (delta.Norm() > par.maxMoveDelta) delta *= par.maxMoveDelta / delta.Norm();
+          face[i] = GetClosestFacePoint(p[i] + delta, q[i]);
+        }
+        if (BendingEnergy(q, nbr) <= energy) {
+          for (size_t i = 0; i < n; ++i)
+            if (face[i]) { poly.vert[i].P() = q[i]; poly.vert[i].N() = face[i]->N(); }
+          accepted = true;
+          tau *= 2;
+        }
+        else
+          tau /= 2;
+      }
+      if (!accepted) {
+        Log("SmoothProjectBending: converged after %i iterations, bending energy %g", k, double(energy));
+        return;
+      }
+      for (VertexType &v : poly.vert)  // a control point is only projected
+        if (v.IsS()) {
+          CoordType closestP;
+          FaceType *f = GetClosestFacePoint(v.P(), closestP);
+          v.P() = closestP;
+          v.N() = f->N();
+        }
+    }
   }
 
 
