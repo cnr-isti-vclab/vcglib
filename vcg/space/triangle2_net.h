@@ -24,12 +24,14 @@
 #define __VCG_TRIANGLE2_NET_H__
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include <vcg/space/box2.h>
+#include <vcg/space/convex_hull2.h>
 #include <vcg/space/intersection2.h>
 #include <vcg/space/triangle2.h>
 
@@ -159,6 +161,27 @@ public:
             pieceOf[i] = rootPiece[r];
         }
         return count;
+    }
+
+    /// The fraction of paper a net covers: the area of its triangles over the summed areas of the
+    /// smallest rectangles around each of its pieces (ConvexHull2::MinAreaRectangle), the pieces
+    /// numbered by `pieceOf` as LabelPieces() does. Packing gaps between pieces are not counted.
+    /// 1 for a rectangle; 0 for no area.
+    static ScalarType Coverage(const std::vector<Triangle2x> &tris, const std::vector<int> &pieceOf)
+    {
+        if (pieceOf.size() != tris.size())
+            throw std::invalid_argument("Triangle2Net: one piece per triangle is needed");
+        const int pieces = pieceOf.empty() ? 0 : 1 + *std::max_element(pieceOf.begin(), pieceOf.end());
+        std::vector<std::vector<Point2<ScalarType>>> corners(static_cast<size_t>(pieces));
+        ScalarType area = 0, rectangles = 0;
+        for (size_t i = 0; i < tris.size(); ++i) {
+            area += std::abs((tris[i].P(1) - tris[i].P(0)) ^ (tris[i].P(2) - tris[i].P(0))) / 2;
+            for (int k = 0; k < 3; ++k)
+                corners[size_t(pieceOf[i])].push_back(tris[i].P(k));
+        }
+        for (const auto &c : corners)
+            rectangles += ConvexHull2<ScalarType>::MinAreaRectangle(ConvexHull2<ScalarType>::Hull(c));
+        return rectangles > 0 ? area / rectangles : 0;
     }
 
 private:

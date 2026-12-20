@@ -33,7 +33,10 @@
 #include <vcg/complex/algorithms/mesh_assert.h>
 #include <vcg/complex/algorithms/update/flag.h>
 #include <vcg/math/random_generator.h>
+#include <vcg/space/convex_hull2.h>
 #include <vcg/space/triangle2.h>
+#include <vcg/space/triangle2_net.h>
+#include <wrap/callback.h>
 
 namespace vcg {
 namespace tri {
@@ -50,6 +53,7 @@ namespace tri {
     must be added to them;
   - WeldAndSelectCuts() makes the corners that meet across a fold exactly equal and writes the
     cuts of a layout back to the face-edge selection, so the two steps round-trip.
+  CompactNet() then rearranges an overlap-free net so that it wastes less paper.
 
   Triangles are indexed as the faces in m.face (tri::Index), deleted faces included, whose entries
   are left untouched. The layout is in the mesh's units, every triangle counter-clockwise.
@@ -314,6 +318,263 @@ public:
             ++selected;
         }
         return selected;
+    }
+
+    /// Rearranges a net so that its pieces fit smaller rectangles: less paper is wasted around
+    /// them when they are cut out. The pieces stay the same sets of faces, laid out isometrically;
+    /// which of their edges are folds and which are cuts changes.
+    ///
+    /// A move cuts one hinge of a piece and hinges, in its place, one of the piece's cut edges
+    /// that reconnects the two halves (an edge exchange in the spanning tree of the piece's
+    /// faces); the half that does not hold the root turns rigidly about the new hinge. A move is
+    /// undone when a face that turned overlaps one that did not by more than `tolerance` (see
+    /// Triangle2Net::OverlappingPairs), a length in the layout's units, so the moves add no
+    /// overlap; overlaps the net already had are left as they were. A move is not tried when it
+    /// would make the total length of the cut edges inside the pieces more than `cutGrowth` times
+    /// what it was: with 1 the cuts never get longer, and the search trades cuts of equal or
+    /// shorter length only, which keeps round parts whole (the discs of a capped cylinder slide
+    /// along the rim instead of being split into wedges that fill the rectangle's corners).
+    ///
+    /// The objective is the sum over the pieces of the area of the smallest rectangle around each
+    /// (ConvexHull2::MinAreaRectangle), and the search is a simulated annealing of `moves` moves,
+    /// drawn by `seed`: a move that makes it larger by a factor 1 + d is kept with probability
+    /// exp(-d / T), T falling linearly from `temperature` to 0, so 0 is a plain descent. The best
+    /// net met is returned. Triangle2Net::Coverage measures the result. Each move costs about
+    /// n log n in the faces n of its piece.
+    ///
+    /// `tris` and `parent` are a net as UnfoldAlongSelectedFaceEdges() returns it: indexed as
+    /// m.face, every face hinged to its parent across a shared edge, the hinge's corners equal up
+    /// to rounding. Only the connectivity of `m` is read, so the triangles may be those of
+    /// another shape with the same faces, such as a deformed copy of the mesh. `cb`, when given,
+    /// gets the progress; when it returns false the search stops, the best net found so far is
+    /// kept, and -1 is returned. Otherwise returns how many moves made a net better than any
+    /// before it. Needs FF adjacency and manifold edges; throws std::invalid_argument when a face
+    /// is not hinged across an edge it shares with its parent.
+    static int CompactNet(MeshType &m, std::vector<Triangle2d> &tris, std::vector<int> &parent,
+                          double tolerance, int moves, unsigned int seed = 0, double cutGrowth = 1.0,
+                          double temperature = 0.01, CallBackPos *cb = nullptr)
+    {
+        typedef Triangle2Net<double> Net;
+        MeshAssert<MeshType>::FFAdjacencyIsInitialized(m);
+        MeshAssert<MeshType>::FFTwoManifoldEdge(m);
+        const size_t n = m.face.size();
+        if (tris.size() != n || parent.size() != n)
+            throw std::invalid_argument("CompactNet: one triangle and one parent per face are needed");
+        std::vector<int> pieceOf;
+        const int pieceCount = Net::LabelPieces(parent, pieceOf);
+        std::vector<std::vector<int>> members(static_cast<size_t>(pieceCount));
+        std::vector<int> live, parentSide(n, -1); // the side of a face its parent is across
+        for (size_t f = 0; f < n; ++f) {
+            if (m.face[f].IsD())
+                continue;
+            live.push_back(int(f));
+            members[size_t(pieceOf[f])].push_back(int(f));
+            if (parent[f] < 0)
+                continue;
+            // The shared side whose corners land on the parent's; two faces may share two sides.
+            double closest = std::numeric_limits<double>::max();
+            for (int i = 0; i < 3; ++i) {
+                if (face::IsBorder(m.face[f], i) || int(Index(m, m.face[f].cFFp(i))) != parent[f])
+                    continue;
+                const int j = m.face[f].cFFi(i);
+                const double d = Distance(tris[f].P(i), tris[size_t(parent[f])].P((j + 1) % 3))
+                                 + Distance(tris[f].P((i + 1) % 3), tris[size_t(parent[f])].P(j));
+                if (d < closest) {
+                    closest = d;
+                    parentSide[f] = i;
+                }
+            }
+            if (parentSide[f] < 0)
+                throw std::invalid_argument("CompactNet: a face is not hinged across an edge it shares with its parent");
+        }
+        // The cut edges inside a piece, the moves' candidates; hinges and cuts trade places, so
+        // their number does not change.
+        const auto isHinge = [&](size_t f, int i) {
+            const size_t g = Index(m, m.face[f].cFFp(i));
+            return (parent[f] == int(g) && parentSide[f] == i)
+                   || (parent[g] == int(f) && parentSide[g] == m.face[f].cFFi(i));
+        };
+        const auto isCandidate = [&](size_t f, int i) {
+            return !face::IsBorder(m.face[f], i) && pieceOf[Index(m, m.face[f].cFFp(i))] == pieceOf[f]
+                   && !isHinge(f, i);
+        };
+        // The length of side i of face f, the same in the layout as on the faces it came from.
+        const auto sideLength = [&](size_t f, int i) { return Distance(tris[f].P(i), tris[f].P((i + 1) % 3)); };
+        bool anyCandidate = false;
+        double cutLength = 0; // of the candidates, each seen from both its faces
+        for (const int f : live)
+            for (int i = 0; i < 3; ++i)
+                if (isCandidate(size_t(f), i)) {
+                    anyCandidate = true;
+                    cutLength += sideLength(size_t(f), i) / 2;
+                }
+        const double maxCutLength = cutGrowth * cutLength * (1 + 1e-9);
+
+        // The area of the smallest rectangle around a piece.
+        std::vector<Point2d> corners;
+        const auto rectangle = [&](int piece) {
+            corners.clear();
+            for (const int f : members[size_t(piece)])
+                for (int k = 0; k < 3; ++k)
+                    corners.push_back(tris[size_t(f)].P(k));
+            return ConvexHull2<double>::MinAreaRectangle(ConvexHull2<double>::Hull(corners));
+        };
+        std::vector<double> area(static_cast<size_t>(pieceCount));
+        double total = 0;
+        for (int p = 0; p < pieceCount; ++p)
+            total += area[size_t(p)] = rectangle(p);
+        // Whether a face that moved overlaps one of its piece that did not: the only pairs a move
+        // changes, so an overlap the net already had does not stop every move.
+        std::vector<Triangle2d> pieceTris;
+        std::vector<int> pieceFace;
+        std::vector<char> isMoved(n, 0);
+        const auto overlaps = [&](int piece) {
+            pieceTris.clear();
+            pieceFace.clear();
+            for (const int f : members[size_t(piece)]) {
+                pieceTris.push_back(tris[size_t(f)]);
+                pieceFace.push_back(f);
+            }
+            for (const auto &pair : Net::OverlappingPairs(pieceTris, tolerance))
+                if (isMoved[size_t(pieceFace[size_t(pair.first)])] != isMoved[size_t(pieceFace[size_t(pair.second)])])
+                    return true;
+            return false;
+        };
+
+        std::vector<Triangle2d> bestTris = tris;
+        std::vector<int> bestParent = parent;
+        double bestTotal = total;
+        int improvements = 0;
+        math::MarsenneTwisterRNG rng;
+        rng.initialize(seed);
+        std::vector<int> stamp(n, -1), pathF, pathG, chain, moved;
+        std::vector<int> below(n, -2); // 2 move + 1 when below c in that move, 2 move when not
+        std::vector<Triangle2d> saved;
+        std::vector<std::pair<int, int>> savedHinges; // parent and parentSide along the chain
+        for (int move = 0; move < moves && anyCandidate; ++move) {
+            if (cb != nullptr && move % 64 == 0 && !(*cb)(int(100.0 * move / moves), "Compacting the net")) {
+                tris = bestTris;
+                parent = bestParent;
+                return -1;
+            }
+            // A cut edge (f, i) inside a piece, drawn uniformly among the faces' sides.
+            size_t f;
+            int i;
+            do {
+                f = size_t(live[rng.generate(unsigned(live.size()))]);
+                i = int(rng.generate(3));
+            } while (!isCandidate(f, i));
+            const size_t g = Index(m, m.face[f].cFFp(i));
+            const int j = m.face[f].cFFi(i);
+            const int piece = pieceOf[f];
+
+            // The hinges of the cycle the edge closes: below their common ancestor, each face
+            // standing for the hinge to its parent.
+            pathF.clear();
+            for (int x = int(f); x != -1; x = parent[size_t(x)]) {
+                stamp[size_t(x)] = move;
+                pathF.push_back(x);
+            }
+            pathG.clear();
+            int top = int(g);
+            for (; stamp[size_t(top)] != move; top = parent[size_t(top)])
+                pathG.push_back(top);
+            pathF.resize(size_t(std::find(pathF.begin(), pathF.end(), top) - pathF.begin()));
+            // Cut the hinge of face c; the half below it turns about the new hinge, hung from the
+            // other side: face a, its side ai, onto face b, its side bj.
+            const size_t k = rng.generate(unsigned(pathF.size() + pathG.size()));
+            const bool fMoves = k < pathF.size();
+            const int c = fMoves ? pathF[k] : pathG[k - pathF.size()];
+            const size_t a = fMoves ? f : g, b = fMoves ? g : f;
+            const int ai = fMoves ? i : j, bj = fMoves ? j : i;
+            // The cut gains c's hinge and loses the edge (f, i).
+            const double newCutLength = cutLength + sideLength(size_t(c), parentSide[size_t(c)]) - sideLength(f, i);
+            if (newCutLength > maxCutLength)
+                continue;
+
+            // The faces below c, each walk up stopping at a face already decided in this move.
+            moved.clear();
+            for (const int x : members[size_t(piece)]) {
+                chain.clear();
+                int y = x;
+                while (y != -1 && y != c && below[size_t(y)] / 2 != move) {
+                    chain.push_back(y);
+                    y = parent[size_t(y)];
+                }
+                const bool in = y == c || (y != -1 && below[size_t(y)] % 2 == 1);
+                for (const int z : chain)
+                    below[size_t(z)] = 2 * move + (in ? 1 : 0);
+                if (in) {
+                    moved.push_back(x);
+                    isMoved[size_t(x)] = 1;
+                }
+            }
+            saved.clear();
+            for (const int x : moved)
+                saved.push_back(tris[size_t(x)]);
+            chain.clear();
+            savedHinges.clear();
+            for (int x = int(a);; x = parent[size_t(x)]) {
+                chain.push_back(x);
+                savedHinges.push_back({parent[size_t(x)], parentSide[size_t(x)]});
+                if (x == c)
+                    break;
+            }
+
+            // The rigid motion that lays a's side ai onto b's side bj, run the other way round.
+            const Point2d a0 = tris[a].P(ai), a1 = tris[a].P((ai + 1) % 3);
+            const Point2d b0 = tris[b].P((bj + 1) % 3), b1 = tris[b].P(bj);
+            const double angle = std::atan2((a1 - a0) ^ (b1 - b0), (a1 - a0) * (b1 - b0));
+            const double cs = std::cos(angle), sn = std::sin(angle);
+            for (const int x : moved)
+                for (int q = 0; q < 3; ++q) {
+                    const Point2d d = tris[size_t(x)].P(q) - a0;
+                    tris[size_t(x)].P(q) = b0 + Point2d(cs * d.X() - sn * d.Y(), sn * d.X() + cs * d.Y());
+                }
+            tris[a].P(ai) = b0; // the new hinge's corners exactly shared, as in a fresh layout
+            tris[a].P((ai + 1) % 3) = b1;
+            // Re-root the half at a: the hinges from a up to c turn around.
+            int x = int(a), hangOn = int(b), side = ai;
+            for (size_t q = 0; q < chain.size(); ++q) {
+                const int up = savedHinges[q].first;
+                const int upSide = q + 1 < chain.size() ? m.face[size_t(x)].cFFi(savedHinges[q].second) : -1;
+                parent[size_t(x)] = hangOn;
+                parentSide[size_t(x)] = side;
+                hangOn = x;
+                side = upSide;
+                x = up;
+            }
+
+            const double newArea = rectangle(piece);
+            const double newTotal = total - area[size_t(piece)] + newArea;
+            const double heat = temperature * (1.0 - double(move) / double(moves));
+            const double worse = std::log(newTotal / total);
+            const bool accepted = (worse <= 0 || (heat > 0 && rng.generate01() < std::exp(-worse / heat)))
+                                  && !overlaps(piece);
+            for (const int y : moved)
+                isMoved[size_t(y)] = 0;
+            if (!accepted) {
+                for (size_t q = 0; q < moved.size(); ++q)
+                    tris[size_t(moved[q])] = saved[q];
+                for (size_t q = 0; q < chain.size(); ++q) {
+                    parent[size_t(chain[q])] = savedHinges[q].first;
+                    parentSide[size_t(chain[q])] = savedHinges[q].second;
+                }
+                continue;
+            }
+            area[size_t(piece)] = newArea;
+            total = newTotal;
+            cutLength = newCutLength;
+            if (total < bestTotal) {
+                bestTotal = total;
+                bestTris = tris;
+                bestParent = parent;
+                ++improvements;
+            }
+        }
+        tris = bestTris;
+        parent = bestParent;
+        return improvements;
     }
 
 private:
