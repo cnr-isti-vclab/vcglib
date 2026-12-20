@@ -72,6 +72,10 @@ public:
   enum class Method { Skyline, Grid };
 
 
+  /// Packs the rectangles into the container at the largest common scale found: PackOccupancy is
+  /// tried at a growing fraction of the container's area until it fails, and the last placement
+  /// that fitted is returned in `trVec` and `coveredContainer`. Returns false, leaving them as they
+  /// were, only when no scale fits.
   static  bool Pack(const std::vector<Box2x > & rectVec,  /// the set of rectangles that have to be packed (generic floats, no req.)
                     const Point2i containerSizeX,         /// the size of the container where they has to be fitted (usually in pixel size)
                     std::vector<Similarity2x> &trVec,     /// the result, a set of similarity transformation that have to be applied to the rect to get their position
@@ -84,12 +88,11 @@ public:
   Point2x currCovered;
   int start_t=clock();
   stat().clear();
-  bool ret=true;
-  while(ret)
+  while(true)
   {
     stat().pack_attempt_num++;
     int t0=clock();
-    ret=PackOccupancy(rectVec,containerSizeX,currOccupancy,currTrVec,currCovered,method,gutter);
+    const bool ret=PackOccupancy(rectVec,containerSizeX,currOccupancy,currTrVec,currCovered,method,gutter);
     stat().pack_attempt_time = float(clock()-t0)/float(CLOCKS_PER_SEC);
     if(ret)
     {
@@ -99,6 +102,13 @@ public:
       coveredContainer=currCovered;
       currOccupancy = (2.0f*currOccupancy+1.0f)/3.0f;
     }
+    // Elongated rectangles cannot cover a tenth of the container (a single one n times longer
+    // than wide covers at most about 1/n of a square), so until something fits the occupancy is
+    // halved instead, down to a floor far below any usable scale.
+    else if(bestOccupancy==0 && currOccupancy>1e-6f)
+      currOccupancy *= 0.5f;
+    else
+      break;
   }
   stat().pack_total_time=float(clock()-start_t)/float(CLOCKS_PER_SEC);;
   if(bestOccupancy>0) return true;
