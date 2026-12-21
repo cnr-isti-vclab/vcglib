@@ -25,7 +25,6 @@ set(VCG_EXAMPLE_PROJECTS
 	trimesh_clustering
 	trimesh_color
 	trimesh_copy
-	trimesh_core_split
 	trimesh_create
 	trimesh_curvature
 	trimesh_cylinder_clipping
