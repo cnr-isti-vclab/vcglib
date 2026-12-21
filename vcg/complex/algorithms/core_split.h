@@ -428,12 +428,10 @@ public:
     }
 
     // Inside: the generalized winding number of the centroid. The faces do not cross, so the
-    // whole core is inside when its centroid is. Accuracy scale 0 sums every face exactly: the
-    // default of 2 expands a cluster as soon as the point is half its radius away, and on a
-    // sphere around an off-centre point that reads as outside.
+    // whole core is inside when its centroid is.
     FastWindingNumber<MeshType> winding;
     winding.init(m);
-    if (winding.computeSolidAngle(centroid, 0) / (16 * std::atan(ScalarType(1))) < ScalarType(0.5)) return -1;
+    if (winding.computeSolidAngle(centroid) / (16 * std::atan(ScalarType(1))) < ScalarType(0.5)) return -1;
 
     ScalarType clearance = m.bbox.Diag() + core.bbox.Diag();
     face::PointDistanceBaseFunctor<ScalarType> distance;

@@ -26,101 +26,49 @@
 
 #include <vcg/space/index/aabb_binary_tree/aabb_binary_tree.h>
 #include <cmath>
+#include <cstring>
 #include <vector>
 #include <algorithm>
 
 namespace vcg {
 namespace tri {
 
-
 /**
- * BoxData stores precomputed values for each node in the hierarchy
- * Following the structure from UT_SolidAngle.cpp
+ * Data stored at each node of the hierarchy: the moments of the area-weighted
+ * normal field of the triangles below the node, about their area centroid.
+ * With d = x - averageP for a surface point x, n the unit normal and dA the area element:
+ *   N         = integral of n dA
+ *   Nij[i][j] = integral of n_i d_j dA                (used from order 1)
+ *   Nijk[i][j][k] = integral of n_i d_j d_k dA         (used from order 2, symmetric in j,k)
+ * These are the coefficients of the Taylor expansion of the solid angle
+ * (Barill et al., "Fast Winding Numbers for Soups and Clouds", SIGGRAPH 2018).
+ * Plain arrays, so that clear() can zero the whole struct.
  */
 template<typename T, typename S, int order = 2>
 struct BoxData
 {
+    /// Zeroes every field.
     void clear()
     {
         memset(this, 0, sizeof(*this));
     }
 
-    // An upper bound on the squared distance from averageP to the farthest point in the box
-    S maxPDist2;
-
-    // Centre of mass of the mesh surface in this box
-    Point3<T> averageP;
-
-    // Unnormalized, area-weighted normal of the mesh in this box
-    Point3<T> N;
-
-    // Values for Omega_1 (first-order Taylor expansion)
-    Point3<T> NijDiag;  // Nxx, Nyy, Nzz
-    T Nxy_Nyx;          // Nxy+Nyx
-    T Nyz_Nzy;          // Nyz+Nzy
-    T Nzx_Nxz;          // Nzx+Nxz
-
-    // Values for Omega_2 (second-order Taylor expansion)
-    Point3<T> NijkDiag;     // Nxxx, Nyyy, Nzzz
-    T sumPermuteNxyz;       // (Nxyz+Nxzy+Nyzx+Nyxz+Nzxy+Nzyx) = 2*(Nxyz+Nyzx+Nzxy)
-    T N2xxy_Nyxx;           // 2*Nxxy+Nyxx
-    T N2xxz_Nzxx;           // 2*Nxxz+Nzxx
-    T N2yyz_Nzyy;           // 2*Nyyz+Nzyy
-    T N2yyx_Nxyy;           // 2*Nyyx+Nxyy
-    T N2zzx_Nxzz;           // 2*Nzzx+Nxzz
-    T N2zzy_Nyzz;           // 2*Nzzy+Nyzz
-
-    // Additional data needed during tree construction
-    T area;                 // Total area in this box
-    Point3<T> areaP;        // Area-weighted position
-};
-
-// Specialization for order = 1 (remove order 2 values)
-template<typename T, typename S>
-struct BoxData<T, S, 1>
-{
-    void clear()
-    {
-        memset(this, 0, sizeof(*this));
-    }
-
-    S maxPDist2;
-    Point3<T> averageP;
-    Point3<T> N;
-
-    // Values for Omega_1 (first-order Taylor expansion)
-    Point3<T> NijDiag;
-    T Nxy_Nyx;
-    T Nyz_Nzy;
-    T Nzx_Nxz;
-
-    // Additional data needed during tree construction
-    T area;
-    Point3<T> areaP;
-};
-
-// Specialization for order = 0 (remove all Taylor values)
-template<typename T, typename S>
-struct BoxData<T, S, 0>
-{
-    void clear()
-    {
-        memset(this, 0, sizeof(*this));
-    }
-
-    S maxPDist2;
-    Point3<T> averageP;
-    Point3<T> N;
-
-    // Additional data needed during tree construction
-    T area;
-    Point3<T> areaP;
+    S maxPDist2;            ///< Upper bound on the squared distance from averageP to any point of the node's box
+    Point3<T> averageP;     ///< Area centroid of the triangles in the node
+    Point3<T> N;            ///< Sum of the area-weighted normals
+    T Nij[3][3];            ///< First moments, see above
+    T Nijk[3][3][3];        ///< Second moments, see above
+    T area;                 ///< Total area
+    Point3<T> areaP;        ///< Area-weighted sum of triangle barycenters
 };
 
 /**
  * Fast Winding Number class
  * Implements hierarchical evaluation of the generalized winding number
- * using a BVH tree with Taylor series approximations
+ * using a BVH tree with Taylor series approximations.
+ * The template parameter order (0, 1 or 2) is the order of the expansion used for
+ * far clusters of triangles: the error of an approximated node falls as (R/r)^(order+1)
+ * relative to its solid angle, with R the node's radius and r the query's distance.
  */
 template<typename MeshType, const int order = 2>
 class FastWindingNumber
@@ -137,13 +85,23 @@ public:
     FastWindingNumber();
     ~FastWindingNumber();
 
-    // Initialize the hierarchical structure
+    /// Builds the hierarchy over the faces of a compact mesh; faces with area below epsilon are ignored.
     void init(const MeshType &mesh, const ScalarType epsilon = 1e-10);
 
-    // Compute winding number for a query point
-    ScalarType computeSolidAngle(const CoordType &queryPoint, const ScalarType accuracyScale = 2.0) const;
+    /**
+     * Returns the solid angle the mesh subtends at queryPoint: 4*pi times the generalized
+     * winding number (about 4*pi inside a closed, outward-oriented mesh, about 0 outside).
+     *
+     * accuracyScale bounds which clusters are approximated: a cluster of radius R is replaced
+     * by its Taylor expansion only when it lies farther than R / accuracyScale from the query.
+     * Smaller is more accurate and slower; 0 sums every triangle exactly. With the default,
+     * 0.5 (clusters farther than twice their radius, the criterion of the paper's reference
+     * code), the order 2 expansion keeps the error within a few thousandths of a winding unit on
+     * smooth closed meshes, at a small fraction of the exact sum's cost.
+     */
+    ScalarType computeSolidAngle(const CoordType &queryPoint, const ScalarType accuracyScale = 0.5) const;
 
-    // Clear the structure
+    /// Releases the hierarchy.
     void clear();
 
 private:
@@ -152,22 +110,22 @@ private:
     int nTriangles;
     ScalarType epsilon;
 
-    // Precompute coefficients for a leaf node (single triangle)
-    void precomputeLeaf(NodeType *node, const FaceType *face);
+    /// Fills data with the moments of the parts (triangles or child nodes) about their common
+    /// area centroid, shifting each part's moments from its own centroid.
+    static void combine(BoxDataType &data, const std::vector<const BoxDataType *> &parts, ScalarType epsilon);
 
-    // Precompute coefficients for an internal node
-    void precomputeInternal(NodeType *node);
-
-    // Recursively precompute all nodes
+    /// Computes the moments of every node bottom up (post-order).
     void precomputeNode(NodeType *node);
 
-    // Compute solid angle for a single triangle (exact calculation)
+    /// Exact solid angle of one triangle seen from queryPoint (Van Oosterom & Strackee); 0 if the
+    /// query sits on a vertex.
     ScalarType computeTriangleSolidAngle(const CoordType &queryPoint, const FaceType *face) const;
 
-    // Evaluate using Taylor series approximation
+    /// Solid angle of the node's triangles from their Taylor expansion about the node's centroid.
     ScalarType evaluateApproximation(const CoordType &queryPoint, const NodeType *node) const;
 
-    // Traverse the tree and accumulate solid angles
+    /// Sums the solid angle of the subtree, approximating each internal node closer than
+    /// sqrt(accuracyScale2) times the query distance relative to its radius.
     ScalarType traverseTree(const CoordType &queryPoint, const NodeType *node, const ScalarType accuracyScale2) const;
 };
 
@@ -225,402 +183,150 @@ FastWindingNumber<MeshType, order>::computeTriangleSolidAngle(const CoordType &q
     return solidAngle;
 }
 
-// Precompute data for a leaf node (single triangle)
+// Moments about the common centroid P from the parts' moments about their own centroids c:
+// with delta = c - P, every d = x - P is (x - c) + delta, so
+//   Nij  += Nij_c + N_c,i delta_j
+//   Nijk += Nijk_c + Nij_c[i][j] delta_k + Nij_c[i][k] delta_j + N_c,i delta_j delta_k
 template<typename MeshType, const int order>
-void FastWindingNumber<MeshType, order>::precomputeLeaf(NodeType *node, const FaceType *face)
+void FastWindingNumber<MeshType, order>::combine(BoxDataType &data, const std::vector<const BoxDataType *> &parts, ScalarType epsilon)
 {
-    if (!node || !face)
-        return;
-
-    BoxDataType &data = node->auxData;
-    data.clear();
-
-    // Compute triangle area and normal
-    ScalarType area = DoubleArea(*face) * 0.5;
-    
-    if (area < epsilon)
+    for (const BoxDataType *p : parts)
     {
-        data.area = 0.0;
-        return;
+        data.N += p->N;
+        data.area += p->area;
+        data.areaP += p->areaP;
     }
-
-    // Area-weighted normal (unnormalized)
-    data.N = TriangleNormal(*face) * 0.5;
-    data.area = area;
-
-    // Barycenter
-    data.averageP = Barycenter(*face);
-    data.areaP = data.averageP * area;
-
-    // Compute max distance squared from vertices to barycenter
-    data.maxPDist2 = std::max((face->cP(0) - data.averageP).SquaredNorm(),
-                     std::max((face->cP(1) - data.averageP).SquaredNorm(),
-                              (face->cP(2) - data.averageP).SquaredNorm()));
-
-    if (order >= 1)
-    {
-        // Compute second-order moments for Omega_1
-        ScalarType nx = data.N[0], ny = data.N[1], nz = data.N[2];
-        ScalarType px = data.averageP[0], py = data.averageP[1], pz = data.averageP[2];
-        
-        data.NijDiag[0] = nx * px;  // Nxx
-        data.NijDiag[1] = ny * py;  // Nyy
-        data.NijDiag[2] = nz * pz;  // Nzz
-        
-        data.Nxy_Nyx = nx * py + ny * px;
-        data.Nyz_Nzy = ny * pz + nz * py;
-        data.Nzx_Nxz = nz * px + nx * pz;
-
-        if (order >= 2)
-        {
-            // Compute third-order moments for Omega_2            
-            data.NijkDiag[0] = nx * px * px;  // Nxxx
-            data.NijkDiag[1] = ny * py * py;  // Nyyy
-            data.NijkDiag[2] = nz * pz * pz;  // Nzzz
-            
-            data.sumPermuteNxyz = 2.0 * (nx * py * pz + ny * pz * px + nz * px * py);
-            data.N2xxy_Nyxx = 2.0 * nx * px * py + ny * px * px;
-            data.N2xxz_Nzxx = 2.0 * nx * px * pz + nz * px * px;
-            data.N2yyz_Nzyy = 2.0 * ny * py * pz + nz * py * py;
-            data.N2yyx_Nxyy = 2.0 * ny * py * px + nx * py * py;
-            data.N2zzx_Nxzz = 2.0 * nz * pz * px + nx * pz * pz;
-            data.N2zzy_Nyzz = 2.0 * nz * pz * py + ny * pz * pz;
-        }
-    }
-}
-
-// Precompute data for an internal node by combining children
-template<typename MeshType, const int order>
-void FastWindingNumber<MeshType, order>::precomputeInternal(NodeType *node)
-{
-    if (!node || node->IsLeaf())
-        return;
-
-    BoxDataType &data = node->auxData;
-    data.clear();
-
-    // First, sum zero-order moments to find parent center
-    for (int i = 0; i < 2; ++i)
-    {
-        NodeType *child = node->children[i];
-        if (!child) continue;
-
-        BoxDataType &childData = child->auxData;
-
-        data.N += childData.N;
-        data.area += childData.area;
-        data.areaP += childData.areaP;
-    }
-
-    // Compute average position for parent
     if (data.area > epsilon)
-    {
         data.averageP = data.areaP / data.area;
-    }
 
-    // Now adjust higher-order moments for displacement from child centers to parent center
-    for (int i = 0; i < 2; ++i)
+    for (const BoxDataType *p : parts)
     {
-        NodeType *child = node->children[i];
-        if (!child) continue;
-
-        BoxDataType &childData = child->auxData;
-        
-        // Displacement from child center to parent center
-        CoordType displacement = childData.averageP - data.averageP;
-        CoordType N = childData.N;
-        ScalarType dx = displacement[0], dy = displacement[1], dz = displacement[2];
-        ScalarType Nx = N[0], Ny = N[1], Nz = N[2];
-        
-        if (order >= 1)
-        {
-            // Add child Nij and adjust for displacement
-            // Nij_diag(parent) = Nij_diag(child) + Ni * dj (for diagonal terms i=j)
-            data.NijDiag[0] += childData.NijDiag[0] + Nx * dx;
-            data.NijDiag[1] += childData.NijDiag[1] + Ny * dy;
-            data.NijDiag[2] += childData.NijDiag[2] + Nz * dz;
-            
-            // For off-diagonal terms
-            ScalarType Nxy = Nx * dy;
-            ScalarType Nyx = Ny * dx;
-            ScalarType Nyz = Ny * dz;
-            ScalarType Nzy = Nz * dy;
-            ScalarType Nzx = Nz * dx;
-            ScalarType Nxz = Nx * dz;
-            
-            data.Nxy_Nyx += childData.Nxy_Nyx + Nxy + Nyx;
-            data.Nyz_Nzy += childData.Nyz_Nzy + Nyz + Nzy;
-            data.Nzx_Nxz += childData.Nzx_Nxz + Nzx + Nxz;
-
-            if (order >= 2)
+        const CoordType delta = p->averageP - data.averageP;
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
             {
-                // Adjust Nijk for the change in center P
-                // Nijk_diag = Nijk_child + 2*di*Nij_child + di*di*Ni
-                data.NijkDiag[0] += childData.NijkDiag[0] + 2.0 * dx * childData.NijDiag[0] + dx * dx * Nx;
-                data.NijkDiag[1] += childData.NijkDiag[1] + 2.0 * dy * childData.NijDiag[1] + dy * dy * Ny;
-                data.NijkDiag[2] += childData.NijkDiag[2] + 2.0 * dz * childData.NijDiag[2] + dz * dz * Nz;
-                
-                data.sumPermuteNxyz += childData.sumPermuteNxyz +
-                    dx * (Nyz + Nzy + childData.Nyz_Nzy) +
-                    dy * (Nzx + Nxz + childData.Nzx_Nxz) +
-                    dz * (Nxy + Nyx + childData.Nxy_Nyx);
-                
-                data.N2xxy_Nyxx += childData.N2xxy_Nyxx +
-                    2.0 * (dy * childData.NijDiag[0] + dx * Nxy + Nx * dx * dy) +
-                    2.0 * Nyx * dx + Ny * dx * dx;
-                    
-                data.N2xxz_Nzxx += childData.N2xxz_Nzxx +
-                    2.0 * (dz * childData.NijDiag[0] + dx * Nxz + Nx * dx * dz) +
-                    2.0 * Nzx * dx + Nz * dx * dx;
-                    
-                data.N2yyz_Nzyy += childData.N2yyz_Nzyy +
-                    2.0 * (dz * childData.NijDiag[1] + dy * Nyz + Ny * dy * dz) +
-                    2.0 * Nzy * dy + Nz * dy * dy;
-                    
-                data.N2yyx_Nxyy += childData.N2yyx_Nxyy +
-                    2.0 * (dx * childData.NijDiag[1] + dy * Nyx + Ny * dy * dx) +
-                    2.0 * Nxy * dy + Nx * dy * dy;
-                    
-                data.N2zzx_Nxzz += childData.N2zzx_Nxzz +
-                    2.0 * (dx * childData.NijDiag[2] + dz * Nzx + Nz * dz * dx) +
-                    2.0 * Nxz * dz + Nx * dz * dz;
-                    
-                data.N2zzy_Nyzz += childData.N2zzy_Nyzz +
-                    2.0 * (dy * childData.NijDiag[2] + dz * Nzy + Nz * dz * dy) +
-                    2.0 * Nyz * dz + Ny * dz * dz;
+                if constexpr (order >= 1)
+                    data.Nij[i][j] += p->Nij[i][j] + p->N[i] * delta[j];
+                if constexpr (order >= 2)
+                    for (int k = 0; k < 3; ++k)
+                        data.Nijk[i][j][k] += p->Nijk[i][j][k] + p->Nij[i][j] * delta[k]
+                                            + p->Nij[i][k] * delta[j] + p->N[i] * delta[j] * delta[k];
             }
-        }
-
     }
-
-    // Compute max distance for internal node
-    CoordType boxMin(node->boxCenter[0] - node->boxHalfDims[0],
-                     node->boxCenter[1] - node->boxHalfDims[1],
-                     node->boxCenter[2] - node->boxHalfDims[2]);
-    CoordType boxMax(node->boxCenter[0] + node->boxHalfDims[0],
-                     node->boxCenter[1] + node->boxHalfDims[1],
-                     node->boxCenter[2] + node->boxHalfDims[2]);
-
-    // Check all 8 corners of the box
-    ScalarType maxDist2 = 0.0;
-    for (int ix = 0; ix < 2; ++ix)
-        for (int iy = 0; iy < 2; ++iy)
-            for (int iz = 0; iz < 2; ++iz)
-            {
-                CoordType corner(ix ? boxMax[0] : boxMin[0],
-                                 iy ? boxMax[1] : boxMin[1],
-                                 iz ? boxMax[2] : boxMin[2]);
-                ScalarType dist2 = (corner - data.averageP).SquaredNorm();
-                maxDist2 = std::max(maxDist2, dist2);
-            }
-
-    data.maxPDist2 = maxDist2;
 }
 
-
-// Recursively precompute all nodes (post-order traversal)
+// A triangle enters its leaf as a part with N = area-weighted normal, Nij = 0 (its first moment
+// about its own barycenter vanishes) and Nijk[i] = N_i times its covariance, the integral of
+// (x - c)(x - c)^T over the triangle divided by its area: (1/12) sum over vertices of e e^T, e = v - c.
 template<typename MeshType, const int order>
 void FastWindingNumber<MeshType, order>::precomputeNode(NodeType *node)
 {
     if (!node)
         return;
 
+    BoxDataType &data = node->auxData;
+    data.clear();
+
+    std::vector<BoxDataType> triangles;
+    std::vector<const BoxDataType *> parts;
     if (node->IsLeaf())
     {
-        // Leaf node - process and accumulate all triangles
-        BoxDataType &data = node->auxData;
-        data.clear();
-        
-        std::vector<CoordType> triangleBarycenters;
-        std::vector<ScalarType> triangleAreas;
-        std::vector<CoordType> triangleNormals;
-        
+        triangles.reserve(node->oEnd - node->oBegin);
         for (auto it = node->oBegin; it != node->oEnd; ++it)
         {
             const FaceType *face = *it;
-            if (!face)
-                continue;
-
-            // Compute triangle area and normal
-            ScalarType area = DoubleArea(*face) * 0.5;
-
+            const ScalarType area = DoubleArea(*face) * 0.5;
             if (area < epsilon)
                 continue;
-
-            // Area-weighted normal (unnormalized)
-            CoordType N = TriangleNormal(*face) * 0.5;
-            CoordType barycenter = Barycenter(*face);
-            
-            // Accumulate
-            data.N += N;
-            data.area += area;
-            data.areaP += barycenter * area;
-            
-            triangleBarycenters.push_back(barycenter);
-            triangleAreas.push_back(area);
-            triangleNormals.push_back(N);
+            BoxDataType t;
+            t.clear();
+            t.area = area;
+            t.N = TriangleNormal(*face) * 0.5;
+            t.averageP = Barycenter(*face);
+            t.areaP = t.averageP * area;
+            if constexpr (order >= 2)
+                for (int v = 0; v < 3; ++v)
+                {
+                    const CoordType e = face->cP(v) - t.averageP;
+                    for (int i = 0; i < 3; ++i)
+                        for (int j = 0; j < 3; ++j)
+                            for (int k = 0; k < 3; ++k)
+                                t.Nijk[i][j][k] += t.N[i] * e[j] * e[k] / 12;
+                }
+            triangles.push_back(t);
         }
-        
-        // Compute average position
-        if (data.area > epsilon)
-        {
-            data.averageP = data.areaP / data.area;
-        }
-        
-        // Compute higher-order moments relative to the combined center
-        if (order >= 1)
-        {
-            data.NijDiag = CoordType(0, 0, 0);
-            data.Nxy_Nyx = 0;
-            data.Nyz_Nzy = 0;
-            data.Nzx_Nxz = 0;
-            
-            // Accumulate moments from each triangle
-            for (size_t i = 0; i < triangleNormals.size(); ++i)
-            {
-                CoordType displacement = triangleBarycenters[i] - data.averageP;
-                ScalarType dx = displacement[0], dy = displacement[1], dz = displacement[2];
-                ScalarType Nx = triangleNormals[i][0], Ny = triangleNormals[i][1], Nz = triangleNormals[i][2];
-                
-                data.NijDiag[0] += Nx * dx;
-                data.NijDiag[1] += Ny * dy;
-                data.NijDiag[2] += Nz * dz;
-                
-                data.Nxy_Nyx += Nx * dy + Ny * dx;
-                data.Nyz_Nzy += Ny * dz + Nz * dy;
-                data.Nzx_Nxz += Nz * dx + Nx * dz;
-            }
-        }
-        
-        if (order >= 2)
-        {
-            data.NijkDiag = CoordType(0, 0, 0);
-            data.sumPermuteNxyz = 0;
-            data.N2xxy_Nyxx = 0;
-            data.N2xxz_Nzxx = 0;
-            data.N2yyz_Nzyy = 0;
-            data.N2yyx_Nxyy = 0;
-            data.N2zzx_Nxzz = 0;
-            data.N2zzy_Nyzz = 0;
-            
-            // Accumulate third-order moments from each triangle
-            for (size_t i = 0; i < triangleNormals.size(); ++i)
-            {
-                CoordType displacement = triangleBarycenters[i] - data.averageP;
-                ScalarType dx = displacement[0], dy = displacement[1], dz = displacement[2];
-                ScalarType Nx = triangleNormals[i][0], Ny = triangleNormals[i][1], Nz = triangleNormals[i][2];
-                
-                data.NijkDiag[0] += Nx * dx * dx;
-                data.NijkDiag[1] += Ny * dy * dy;
-                data.NijkDiag[2] += Nz * dz * dz;
-                
-                data.sumPermuteNxyz += 2.0 * (Nx * dy * dz + Ny * dz * dx + Nz * dx * dy);
-                data.N2xxy_Nyxx += 2.0 * Nx * dx * dy + Ny * dx * dx;
-                data.N2xxz_Nzxx += 2.0 * Nx * dx * dz + Nz * dx * dx;
-                data.N2yyz_Nzyy += 2.0 * Ny * dy * dz + Nz * dy * dy;
-                data.N2yyx_Nxyy += 2.0 * Ny * dy * dx + Nx * dy * dy;
-                data.N2zzx_Nxzz += 2.0 * Nz * dz * dx + Nx * dz * dz;
-                data.N2zzy_Nyzz += 2.0 * Nz * dz * dy + Ny * dz * dz;
-            }
-        }
-        
-        // Compute max distance squared from all triangle vertices
-        ScalarType maxDist2 = 0.0;
-        for (auto it = node->oBegin; it != node->oEnd; ++it)
-        {
-            const FaceType *face = *it;
-            if (!face) continue;
-            
-            for (int vi = 0; vi < 3; ++vi)
-            {
-                ScalarType d = (face->cP(vi) - data.averageP).SquaredNorm();
-                maxDist2 = std::max(maxDist2, d);
-            }
-        }
-        data.maxPDist2 = maxDist2;
+        for (const BoxDataType &t : triangles)
+            parts.push_back(&t);
     }
     else
     {
-        // Internal node - recurse to children first
         for (int i = 0; i < 2; ++i)
-        {
             if (node->children[i])
+            {
                 precomputeNode(node->children[i]);
-        }
-        precomputeInternal(node);
+                parts.push_back(&node->children[i]->auxData);
+            }
     }
+    combine(data, parts, epsilon);
+
+    // The farthest corner of the node's box bounds the distance to any of its triangles.
+    ScalarType maxDist2 = 0.0;
+    for (int corner = 0; corner < 8; ++corner)
+    {
+        CoordType p;
+        for (int i = 0; i < 3; ++i)
+            p[i] = node->boxCenter[i] + ((corner >> i) & 1 ? node->boxHalfDims[i] : -node->boxHalfDims[i]);
+        maxDist2 = std::max(maxDist2, (p - data.averageP).SquaredNorm());
+    }
+    data.maxPDist2 = maxDist2;
 }
 
-// Evaluate winding number using Taylor series approximation
+// Each triangle contributes about n.(x - q) dA / |x - q|^3, the solid angle of a small patch,
+// positive when its normal points away from the query q (the sign of the exact formula).
+// Writing x - q = r + d with r = averageP - q and expanding f(r) = r / |r|^3 to second order:
+//   Omega0 = N.r / |r|^3
+//   Omega1 = sum_ij Nij d_j f_i = tr(Nij) / |r|^3 - 3 r^T Nij r / |r|^5
+//   Omega2 = 1/2 sum_ijk Nijk d_j d_k f_i
+//          = -3/2 (2 sum_ik Nijk[i][i][k] r_k + sum_ij Nijk[i][j][j] r_i) / |r|^5
+//            + 15/2 sum_ijk Nijk[i][j][k] r_i r_j r_k / |r|^7
 template<typename MeshType, const int order>
 typename FastWindingNumber<MeshType, order>::ScalarType 
 FastWindingNumber<MeshType, order>::evaluateApproximation(const CoordType &queryPoint, const NodeType *node) const
 {
-    if (!node)
-        return 0.0;
-
     const BoxDataType &data = node->auxData;
-
-    // q = averageP - queryPoint (vector from query to center)
-    CoordType q = data.averageP - queryPoint;
-    ScalarType q2 = q.SquaredNorm();
-    
-    if (q2 < epsilon)
+    const CoordType r = data.averageP - queryPoint;
+    const ScalarType r2 = r.SquaredNorm();
+    if (r2 < epsilon)
         return 0.0;
 
-    ScalarType qNorm = sqrt(q2);
-    ScalarType q_inv = 1.0 / qNorm;
-    ScalarType q2_inv = 1.0 / q2;
-    ScalarType q3_inv = q2_inv * q_inv;
-    
-    // Normalize q direction
-    CoordType qNormalized = q * q_inv;
+    const ScalarType inv3 = 1 / (r2 * std::sqrt(r2));
+    ScalarType omega = (data.N * r) * inv3;
 
-    // Omega_0 (monopole term): -q·N / |q|^3
-    ScalarType omega = -q3_inv * (qNormalized * data.N);
-
-    if (order >= 1)
+    if constexpr (order >= 1)
     {
-        ScalarType qx = qNormalized[0], qy = qNormalized[1], qz = qNormalized[2];
-        ScalarType qx2 = qx * qx, qy2 = qy * qy, qz2 = qz * qz;
-        
-        ScalarType q5_inv = q3_inv * q2_inv;
-        
-        // Omega_1 = (1/|q|^5) * [sum(Nii) - 3*(sum(Nii*qi^2) + Nxy*qx*qy + Nyz*qy*qz + Nzx*qz*qx)]
-        ScalarType trace = data.NijDiag[0] + data.NijDiag[1] + data.NijDiag[2];
-        ScalarType quadratic_term = data.NijDiag[0] * qx2 + data.NijDiag[1] * qy2 + data.NijDiag[2] * qz2 +
-                          data.Nxy_Nyx * qx * qy + data.Nyz_Nzy * qy * qz + data.Nzx_Nxz * qz * qx;
-        
-        ScalarType omega1 = q5_inv * (trace - 3.0 * quadratic_term);
-        omega += omega1;
-
-        if (order >= 2)
+        const ScalarType inv5 = inv3 / r2;
+        ScalarType trace = 0, rNr = 0;
+        for (int i = 0; i < 3; ++i)
         {
-            ScalarType qx3 = qx2 * qx, qy3 = qy2 * qy, qz3 = qz2 * qz;
-            ScalarType q7_inv = q5_inv * q2_inv;
-            
-            // temp0 and temp1 arrays from UT_SolidAngle.cpp
-            ScalarType temp0_x = data.N2yyx_Nxyy + data.N2zzx_Nxzz;
-            ScalarType temp0_y = data.N2zzy_Nyzz + data.N2xxy_Nyxx;
-            ScalarType temp0_z = data.N2xxz_Nzxx + data.N2yyz_Nzyy;
-            
-            ScalarType temp1_x = qy * data.N2xxy_Nyxx + qz * data.N2xxz_Nzxx;
-            ScalarType temp1_y = qz * data.N2yyz_Nzyy + qx * data.N2yyx_Nxyy;
-            ScalarType temp1_z = qx * data.N2zzx_Nxzz + qy * data.N2zzy_Nyzz;
-            
-            ScalarType linear_term = qx * (3.0 * data.NijkDiag[0] + temp0_x) +
-                           qy * (3.0 * data.NijkDiag[1] + temp0_y) +
-                           qz * (3.0 * data.NijkDiag[2] + temp0_z);
-            
-            ScalarType cubic_term = data.NijkDiag[0] * qx3 + data.NijkDiag[1] * qy3 + data.NijkDiag[2] * qz3 +
-                          data.sumPermuteNxyz * qx * qy * qz +
-                          qx2 * temp1_x + qy2 * temp1_y + qz2 * temp1_z;
-            
-            ScalarType omega2 = q7_inv * (1.5 * linear_term - 7.5 * cubic_term);
-            omega += omega2;
+            trace += data.Nij[i][i];
+            for (int j = 0; j < 3; ++j)
+                rNr += r[i] * data.Nij[i][j] * r[j];
+        }
+        omega += trace * inv3 - 3 * rNr * inv5;
+
+        if constexpr (order >= 2)
+        {
+            ScalarType contracted = 0, cubic = 0;
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                {
+                    contracted += 2 * data.Nijk[i][i][j] * r[j] + data.Nijk[i][j][j] * r[i];
+                    for (int k = 0; k < 3; ++k)
+                        cubic += data.Nijk[i][j][k] * r[i] * r[j] * r[k];
+                }
+            omega += ScalarType(-1.5) * contracted * inv5 + ScalarType(7.5) * cubic * inv5 / r2;
         }
     }
-
     return omega;
 }
 
@@ -638,8 +344,8 @@ FastWindingNumber<MeshType, order>::traverseTree(const CoordType &queryPoint, co
     CoordType r = data.averageP - queryPoint;
     ScalarType r2 = r.SquaredNorm();
 
-    // Accuracy criterion: alpha^2 = (R^2) / (r^2) < threshold^2
-    // where R is the bounding box size and r is the distance to query point
+    // Approximate when R / r < accuracyScale, R bounding the node's extent from its centroid
+    // and r the query's distance from it
     bool useApproximation = (data.maxPDist2 / r2) < accuracyScale2;
 
     if (useApproximation && !node->IsLeaf())

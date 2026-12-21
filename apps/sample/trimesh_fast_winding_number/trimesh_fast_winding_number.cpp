@@ -83,7 +83,7 @@ using namespace vcg;
 
 int main(int argc, char **argv)
 {
-    float accuracyScale = 0.0f;
+    float accuracyScale = 0.5f;
     int gridRes = 50;
     const char *meshFile = nullptr;
     const char *outputFile = nullptr;
@@ -138,7 +138,7 @@ int main(int argc, char **argv)
         printf("  - Saves the grid with winding numbers as vertex quality\n");
         printf("  - Colors vertices based on winding number (inside/outside)\n");
         printf("\nOptions:\n");
-        printf("  --accuracy <value>     : Accuracy threshold (default: 0, exact computation)\n");
+        printf("  --accuracy <value>     : Expand clusters farther than their radius / value (default: 0.5; 0 = exact)\n");
         printf("                           Higher values = faster but less accurate\n");
         printf("  --resolution <value>   : Grid resolution NxN (default: 50)\n");
         printf("                           Higher values = more detailed evaluation\n");
