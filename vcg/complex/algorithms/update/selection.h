@@ -23,7 +23,10 @@
 #ifndef __VCG_TRI_UPDATE_SELECTION
 #define __VCG_TRI_UPDATE_SELECTION
 
+#include <algorithm>
 #include <deque>
+#include <utility>
+#include <vector>
 
 #include <vcg/complex/base.h>
 #include <vcg/simplex/face/topology.h>
@@ -297,18 +300,22 @@ static size_t EdgeCount(const MeshType &m)
 }
 
 /// \brief This function returns the number of selected edges according to the FaceEdge Selection bit (the 3 bits stored inside each face).
+/**
+  An edge is identified by its two vertices, so it counts once however many faces share it (one on
+  a border, more than two where the mesh is non manifold) and however many of them are marked.
+  No adjacency is needed: a caller holding a const mesh, or one that only shows the number, can
+  count without computing FF. It costs a pass over the faces plus sorting the selected sides.
+*/
 static size_t FaceEdgeCount(const MeshType &m)
 {
-	RequireFFAdjacency(m);
-	size_t selCnt=0;
+	std::vector<std::pair<size_t,size_t> > selEdges;
 	ForEachFace(m, [&](const FaceType& f){
 		for(int i=0;i<f.VN();++i)
-		{
-			if(f.IsFaceEdgeS(i)) ++selCnt;
-			if(f.IsFaceEdgeS(i) && face::IsBorder(f,i)) ++selCnt; // all FaceEdges are counted twice with the exception of the ones on borders
-		}		
+			if(f.IsFaceEdgeS(i))
+				selEdges.push_back(std::minmax({Index(m,f.cV(i)), Index(m,f.cV((i+1)%f.VN()))}));
 	});
-	return selCnt/2;
+	std::sort(selEdges.begin(),selEdges.end());
+	return std::unique(selEdges.begin(),selEdges.end()) - selEdges.begin();
 }
 
 /// \brief This function returns the number of selected vertices.
