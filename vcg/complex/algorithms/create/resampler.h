@@ -26,9 +26,13 @@
 #include <vcg/complex/algorithms/update/normal.h>
 #include <vcg/complex/algorithms/update/bounding.h>
 #include <vcg/complex/algorithms/update/component_ep.h>
+#include <vcg/complex/algorithms/update/flag.h>
+#include <vcg/complex/algorithms/closest.h>
 #include <vcg/complex/algorithms/create/marching_cubes.h>
+#include <vcg/complex/algorithms/create/mc_trivial_walker.h>
+#include <vcg/complex/algorithms/fast_winding_number.h>
+#include <vcg/simplex/face/distance.h>
 //#include <vcg/space/index/grid_static_ptr.h>
-//#include <vcg/complex/algorithms/closest.h>
 #include <vcg/space/index/kdtree/kdtree_face.h>
 
 namespace vcg {
@@ -42,6 +46,9 @@ namespace tri {
     This is class resampling a mesh using marching cubes methods
         @param OldMeshType (Template Parameter) Specifies the type of mesh to be resampled
         @param NewMeshType (Template Parameter) Specifies the type of output mesh.
+    The sign of the distance comes either from the normal at the closest point, which says nothing
+    where that point is on the border of an open mesh, or from the generalized winding number, which
+    also closes the holes: see the WindingNumberSign parameter of Resample().
     All the computations are done in the output mesh scalar type. (e.g. if you have a double mesh and you want to resample int to a float mesh the volume is kept in float)
  */
 
@@ -94,6 +101,7 @@ class Resampler : public BasicGrid<typename NewMeshType::ScalarType>
     NewMeshType	*_newM;
     OldMeshType	*_oldM;
     GridType _g;
+    FastWindingNumber<OldMeshType> _wn; // initialized only if WindingNumberSignFlag
 
   public:
     NewScalarType max_dim; // the limit value of the search (that takes into account of the offset)
@@ -101,6 +109,8 @@ class Resampler : public BasicGrid<typename NewMeshType::ScalarType>
     bool DiscretizeFlag; // if the extracted surface should be discretized or not.
     bool MultiSampleFlag;
     bool AbsDistFlag; // if true the Distance Field computed is no more a signed one.
+    bool WindingNumberSignFlag; // if true the sign comes from the winding number, otherwise from the closest normal.
+    bool OpenMeshFlag; // if true the mesh has a border. Set by BuildMesh.
     Walker(const Box3<NewScalarType> &_bbox, Point3i _siz )
     {
       this->bbox= _bbox;
@@ -113,6 +123,8 @@ class Resampler : public BasicGrid<typename NewMeshType::ScalarType>
       DiscretizeFlag=false;
       MultiSampleFlag=false;
       AbsDistFlag=false;
+      WindingNumberSignFlag=false;
+      OpenMeshFlag=false;
       
       _x_cs.resize(SliceSize);
       _y_cs.resize(SliceSize);
@@ -161,7 +173,31 @@ class Resampler : public BasicGrid<typename NewMeshType::ScalarType>
       if(DiscretizeFlag) return VV(x,y,z).second+offset<0?-1:1;
       return VV(x,y,z).second+offset;
     }
-    ///return true if the distance form the mesh is less than maxdim and return distance
+    /// True if the point of barycentric coordinates pip lies, within eps, on a border edge or a
+    /// border vertex of f. The border flags of faces and vertices must be up to date.
+    static bool IsOnBorder(const OldFaceType &f, const OldCoordType &pip, NewScalarType eps)
+    {
+      for(int i=0;i<3;++i)
+        if((f.IsB(i) && pip[(i+2)%3]<eps) || (f.cV(i)->IsB() && pip[i]>1-eps)) return true;
+      return false;
+    }
+
+    /** Gives dist, the distance of testPt from the mesh, the sign of the generalized winding number w:
+        negative inside, where w is over 1/2. On an open mesh that region is also bounded by a
+        surface that spans the holes. The distance does not vanish there, so a bare sign would make
+        the field jump and marching cubes return a staircase. The distance is instead faded to zero
+        as |w| approaches 1/2, and is exact where |w| is under 1/4 or over 3/4, that is, everywhere
+        on a closed mesh, and away from the holes on an open one.
+        |w| rather than w, so that a mesh oriented inward has the same inside. */
+    NewScalarType WindingSignedDistance(const OldCoordType &testPt, NewScalarType dist) const
+    {
+      const NewScalarType w = std::fabs(_wn.computeSolidAngle(testPt)) / (4*M_PI);
+      return dist * math::Clamp<NewScalarType>(2*(1-2*w), -1, 1);
+    }
+
+    /// Returns false as first if the field is not defined at pp (in grid coordinates): farther than
+    /// max_dim from the mesh or, when the sign comes from the closest normal, closest to its border.
+    /// Otherwise second is the distance, signed unless AbsDistFlag is set.
     field_value DistanceFromMesh(OldCoordType &pp)
     {
       OldScalarType dist;
@@ -173,7 +209,9 @@ class Resampler : public BasicGrid<typename NewMeshType::ScalarType>
       DISTFUNCTOR PDistFunct;
       OldFaceType *f = _g.GetClosest(PDistFunct,markerFunctor,testPt,max_dist,dist,closestPt);
                  
-      if (f==NULL) return field_value(false,0);
+      // The surface that spans a hole can be far from the mesh, so there the field is needed everywhere.
+      if (f==NULL && !(WindingNumberSignFlag && OpenMeshFlag)) return field_value(false,0);
+      if(WindingNumberSignFlag) return field_value(true, WindingSignedDistance(testPt, f==NULL ? max_dist : dist));
       if(AbsDistFlag) return field_value(true,dist);
       assert(!f->IsD());
       bool retIP;
@@ -189,6 +227,7 @@ class Resampler : public BasicGrid<typename NewMeshType::ScalarType>
       if(pip[1]<InterpolationEpsilon) ++zeroCnt;
       if(pip[2]<InterpolationEpsilon) ++zeroCnt;
       assert(zeroCnt<3);
+      if(zeroCnt>0 && IsOnBorder(*f,pip,InterpolationEpsilon)) return field_value(false,0);
 
       OldCoordType dir=(testPt-closestPt).Normalize();
 
@@ -218,6 +257,7 @@ class Resampler : public BasicGrid<typename NewMeshType::ScalarType>
     field_value MultiDistanceFromMesh(OldCoordType &pp)
     {
       float distSum=0;
+      float signedSum=0;
       int positiveCnt=0; // positive results counter
       const int MultiSample=7;
       const OldCoordType   delta[7]={OldCoordType(0,0,0),
@@ -234,8 +274,10 @@ class Resampler : public BasicGrid<typename NewMeshType::ScalarType>
         field_value ff= DistanceFromMesh(pp2);
         if(ff.first==false) return field_value(false,0);
         distSum += fabs(ff.second);
+        signedSum += ff.second;
         if(ff.second>0) positiveCnt ++;
       }
+      if(WindingNumberSignFlag) return field_value(true, signedSum/MultiSample); // already continuous
       if(positiveCnt<=MultiSample/2) distSum = -distSum;
       return field_value(true, distSum/MultiSample);
     }
@@ -344,6 +386,14 @@ class Resampler : public BasicGrid<typename NewMeshType::ScalarType>
 
       _g.Set(_oldM->face.begin(),_oldM->face.end(),_size);
       markerFunctor.SetMesh(&old_mesh);
+
+      tri::UpdateFlags<OldMeshType>::FaceBorderFromNone(old_mesh);
+      tri::UpdateFlags<OldMeshType>::VertexBorderFromFaceBorder(old_mesh);
+      OpenMeshFlag=false;
+      ForEachFace(old_mesh, [&](const OldFaceType &f){ OpenMeshFlag |= f.IsB(0) || f.IsB(1) || f.IsB(2); });
+      WindingNumberSignFlag = WindingNumberSignFlag && !AbsDistFlag;
+      // The tolerance of the winding number is an area: relative, so that the scale does not matter.
+      if(WindingNumberSignFlag) _wn.init(old_mesh, 1e-12*old_mesh.bbox.SquaredDiag());
 
       _newM->Clear();
 
@@ -619,8 +669,26 @@ public:
 
   typedef vcg::tri::MarchingCubes<NewMeshType, MyWalker> MyMarchingCubes;
 
-  ///resample the mesh using marching cube algorithm ,the accuracy is the dimension of one cell the parameter
-  static void Resample(OldMeshType &old_mesh, NewMeshType &new_mesh,  NewBoxType volumeBox, vcg::Point3<int> accuracy,float max_dist, float thr=0, bool DiscretizeFlag=false, bool MultiSampleFlag=false, bool AbsDistFlag=false, vcg::CallBackPos *cb=0 )
+  /** Resamples old_mesh with the marching cubes algorithm, on a grid of accuracy cells over volumeBox.
+      @param max_dist distance from the extracted surface beyond which the field is not evaluated.
+      @param thr offset of the extracted surface from the mesh, positive outward.
+      @param DiscretizeFlag put the vertices in the middle of the grid edges.
+      @param MultiSampleFlag average the field over a few points around each grid node.
+      @param AbsDistFlag use the unsigned distance: a shell around the mesh, border included.
+      @param WindingNumberSign how inside is told from outside, unless AbsDistFlag is set.
+             If true, by the generalized winding number (Jacobson et al., "Robust
+             Inside-Outside Segmentation using Generalized Winding Numbers", SIGGRAPH 2013), which is over 1/2 inside. It is robust to
+             self intersections, whose inner parts disappear unless thr is negative (the
+             distance is still measured from them), and it closes the holes of an open mesh
+             with the surface where it is 1/2, so the result is watertight. It needs a compact mesh
+             that encloses most of a volume, not a sheet such as a height field, and on an open mesh
+             it is slower, as the field is evaluated on the whole grid.
+             If false, by the normal at the closest point. The holes of an open mesh are left open,
+             by skipping the cells closest to the border.
+      Borders are found by comparing vertex pointers: merge the duplicated vertices beforehand, or
+      with WindingNumberSign false every unshared edge opens a crack.
+      Updates the bounding box, the normals and the border flags of old_mesh. */
+  static void Resample(OldMeshType &old_mesh, NewMeshType &new_mesh,  NewBoxType volumeBox, vcg::Point3<int> accuracy,float max_dist, float thr=0, bool DiscretizeFlag=false, bool MultiSampleFlag=false, bool AbsDistFlag=false, vcg::CallBackPos *cb=0, bool WindingNumberSign=false )
   {
     ///be sure that the bounding box is updated
     vcg::tri::UpdateBounding<OldMeshType>::Box(old_mesh);
@@ -632,6 +700,7 @@ public:
     walker.DiscretizeFlag = DiscretizeFlag;
     walker.MultiSampleFlag = MultiSampleFlag;
     walker.AbsDistFlag = AbsDistFlag;
+    walker.WindingNumberSignFlag = WindingNumberSign;
     MyMarchingCubes mc(new_mesh, walker);
     walker.BuildMesh(old_mesh,new_mesh,mc,cb);
   }

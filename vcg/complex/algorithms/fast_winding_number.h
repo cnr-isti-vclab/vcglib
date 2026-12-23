@@ -289,30 +289,32 @@ void FastWindingNumber<MeshType, order>::precomputeNode(NodeType *node)
 //   Omega2 = 1/2 sum_ijk Nijk d_j d_k f_i
 //          = -3/2 (2 sum_ik Nijk[i][i][k] r_k + sum_ij Nijk[i][j][j] r_i) / |r|^5
 //            + 15/2 sum_ijk Nijk[i][j][k] r_i r_j r_k / |r|^7
+// The code uses the unit vector u = r / |r|, which leaves only |r|^2, |r|^3 and |r|^4 to divide by:
+// with |r|^7 a float overflows on meshes a few hundred thousand units wide.
 template<typename MeshType, const int order>
 typename FastWindingNumber<MeshType, order>::ScalarType 
 FastWindingNumber<MeshType, order>::evaluateApproximation(const CoordType &queryPoint, const NodeType *node) const
 {
     const BoxDataType &data = node->auxData;
-    const CoordType r = data.averageP - queryPoint;
-    const ScalarType r2 = r.SquaredNorm();
+    CoordType u = data.averageP - queryPoint;
+    const ScalarType r2 = u.SquaredNorm();
     if (r2 < epsilon)
         return 0.0;
 
-    const ScalarType inv3 = 1 / (r2 * std::sqrt(r2));
-    ScalarType omega = (data.N * r) * inv3;
+    const ScalarType r = std::sqrt(r2);
+    u /= r;
+    ScalarType omega = (data.N * u) / r2;
 
     if constexpr (order >= 1)
     {
-        const ScalarType inv5 = inv3 / r2;
-        ScalarType trace = 0, rNr = 0;
+        ScalarType trace = 0, uNu = 0;
         for (int i = 0; i < 3; ++i)
         {
             trace += data.Nij[i][i];
             for (int j = 0; j < 3; ++j)
-                rNr += r[i] * data.Nij[i][j] * r[j];
+                uNu += u[i] * data.Nij[i][j] * u[j];
         }
-        omega += trace * inv3 - 3 * rNr * inv5;
+        omega += (trace - 3 * uNu) / (r2 * r);
 
         if constexpr (order >= 2)
         {
@@ -320,11 +322,11 @@ FastWindingNumber<MeshType, order>::evaluateApproximation(const CoordType &query
             for (int i = 0; i < 3; ++i)
                 for (int j = 0; j < 3; ++j)
                 {
-                    contracted += 2 * data.Nijk[i][i][j] * r[j] + data.Nijk[i][j][j] * r[i];
+                    contracted += 2 * data.Nijk[i][i][j] * u[j] + data.Nijk[i][j][j] * u[i];
                     for (int k = 0; k < 3; ++k)
-                        cubic += data.Nijk[i][j][k] * r[i] * r[j] * r[k];
+                        cubic += data.Nijk[i][j][k] * u[i] * u[j] * u[k];
                 }
-            omega += ScalarType(-1.5) * contracted * inv5 + ScalarType(7.5) * cubic * inv5 / r2;
+            omega += (ScalarType(-1.5) * contracted + ScalarType(7.5) * cubic) / (r2 * r2);
         }
     }
     return omega;
